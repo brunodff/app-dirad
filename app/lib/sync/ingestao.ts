@@ -92,6 +92,24 @@ export interface ResultadoIngestao {
   erros: string[];
 }
 
+/** Nomes que a planilha de execução usa quando o SIAFI não reconhece o código do PI. */
+const OPERACOES_SEM_PI = new Set(['CODIGO INEXISTENTE NO SIAFI']);
+
+/**
+ * Executa uma gravação com até 3 tentativas (o banco às vezes responde 522, tempo esgotado).
+ * Devolve a mensagem do último erro, ou null se gravou.
+ */
+async function comRetentativas(gravar: () => PromiseLike<{ error: { message: string } | null }>): Promise<string | null> {
+  let ultimo = '';
+  for (let tentativa = 1; tentativa <= 3; tentativa++) {
+    const { error } = await gravar();
+    if (!error) return null;
+    ultimo = error.message;
+    if (tentativa < 3) await new Promise(r => setTimeout(r, 1500 * tentativa));
+  }
+  return ultimo;
+}
+
 /**
  * Nome alternativo → nome principal do PI (view operacao_canonica). Se uma operação foi
  * desativada pelo nome alternativo, a desativação passa para o nome principal, para valer no PI
@@ -238,27 +256,38 @@ export async function ingerir(
       acao_nome:       m.acaoNome ?? null,
     }));
 
-    // Upsert em lotes de 500 para evitar payload excessivo
+    // Upsert em lotes de 500 para evitar payload excessivo (com novas tentativas: o banco às
+    // vezes responde 522 por tempo esgotado)
     const BATCH = 500;
+    let creditoCompleto = true;
     for (let i = 0; i < rows.length; i += BATCH) {
       const lote = rows.slice(i, i + BATCH);
-      const { error } = await db
+      const error = await comRetentativas(() => db
         .from('movimentos_credito')
-        .upsert(lote, { onConflict: 'hash_linha', ignoreDuplicates: false });
-      if (error) erros.push(`Upsert crédito lote ${i / BATCH}: ${error.message}`);
+        .upsert(lote, { onConflict: 'hash_linha', ignoreDuplicates: false }));
+      if (error) {
+        creditoCompleto = false;
+        erros.push(`Upsert crédito lote ${i / BATCH}: ${error}`);
+      }
     }
 
     // ── Purga de movimentos stale ────────────────────────────────────────────
     // O sync envia TODOS os movimentos do exercício. Qualquer row com sync_id
     // anterior ao atual não veio no push — foi corrigido/cancelado no SILOMS.
     // Marcar como IGNORADO para não distorcer os totais.
-    const { error: purgeErr } = await db
-      .from('movimentos_credito')
-      .update({ tipo_calculado: 'IGNORADO', atualizado_em: new Date().toISOString() })
-      .eq('exercicio', 2026)
-      .lt('sync_id', syncId)
-      .neq('tipo_calculado', 'IGNORADO');
-    if (purgeErr) erros.push(`Purga stale: ${purgeErr.message}`);
+    // Só com a carga completa: se um lote falhou, as linhas dele ainda têm o sync_id antigo
+    // e seriam ignoradas por engano até o próximo envio.
+    if (creditoCompleto) {
+      const { error: purgeErr } = await db
+        .from('movimentos_credito')
+        .update({ tipo_calculado: 'IGNORADO', atualizado_em: new Date().toISOString() })
+        .eq('exercicio', 2026)
+        .lt('sync_id', syncId)
+        .neq('tipo_calculado', 'IGNORADO');
+      if (purgeErr) erros.push(`Purga stale: ${purgeErr.message}`);
+    } else {
+      erros.push('Purga não executada: a carga do crédito ficou incompleta (fica para o próximo envio).');
+    }
 
     // ── Empenhos: substitui tudo (snapshot) ──────────────────────────────────
     const empRows: EmpenhoRow[] = [];
@@ -271,10 +300,25 @@ export async function ingerir(
       }
     }
 
-    if (empRows.length > 0) {
-      // Deleta snapshot anterior e insere novo
-      await db.from('empenhos').delete().neq('id', 0);
+    // Execução lançada em PI que o SIAFI não reconhece ("CODIGO INEXISTENTE NO SIAFI"): vai para
+    // a operação que tem o crédito no mesmo lugar (UG executora, UGR, ND e ação), se for uma só.
+    const opsDoCredito = new Map<string, Map<string, number>>();
+    for (const r of registrosBrutos) {
+      const k = [r.ugExecCod, r.ugRespCod, r.ndCod, r.acaoCod ?? ''].join('|');
+      const m = opsDoCredito.get(k) ?? new Map<string, number>();
+      m.set(r.operacao, (m.get(r.operacao) ?? 0) + r.valor);
+      opsDoCredito.set(k, m);
+    }
+    for (const e of empRows) {
+      if (!OPERACOES_SEM_PI.has(e.operacao)) continue;
+      const candidatas = [...(opsDoCredito.get([e.ugExecCod, e.ugRespCod, e.ndCod, e.acaoCod ?? ''].join('|')) ?? new Map())]
+        .filter(([op, v]) => !OPERACOES_SEM_PI.has(op) && Math.abs(v) >= 0.01);
+      if (candidatas.length === 1) e.operacao = candidatas[0][0];
+    }
 
+    let empenhosCompletos = true;
+    if (empRows.length > 0) {
+      // Grava o snapshot novo e só então apaga o anterior: se um lote falhar, o antigo fica
       const empDbRows = empRows.map(e => ({
         operacao:      e.operacao,
         ug_exec_cod:   e.ugExecCod,
@@ -297,8 +341,20 @@ export async function ingerir(
 
       for (let i = 0; i < empDbRows.length; i += BATCH) {
         const lote = empDbRows.slice(i, i + BATCH);
-        const { error } = await db.from('empenhos').insert(lote);
-        if (error) erros.push(`Insert empenhos lote ${i / BATCH}: ${error.message}`);
+        const error = await comRetentativas(() => db.from('empenhos').insert(lote));
+        if (error) {
+          empenhosCompletos = false;
+          erros.push(`Insert empenhos lote ${i / BATCH}: ${error}`);
+          break;
+        }
+      }
+      if (empenhosCompletos) {
+        const { error } = await db.from('empenhos').delete().neq('sync_id', syncId);
+        if (error) erros.push(`Limpeza do snapshot anterior de empenhos: ${error.message}`);
+      } else {
+        // desfaz o snapshot parcial; o anterior continua valendo
+        await db.from('empenhos').delete().eq('sync_id', syncId);
+        erros.push('Execução não atualizada: a carga ficou incompleta (fica a do envio anterior).');
       }
     }
 
@@ -306,7 +362,8 @@ export async function ingerir(
     await db
       .from('sync_log')
       .update({
-        status:              erros.length === 0 ? 'SUCESSO' : 'PARCIAL',
+        // PARCIAL = carga incompleta (as telas leem o último SUCESSO); outros avisos só ficam em erros
+        status:              creditoCompleto && empenhosCompletos ? 'SUCESSO' : 'PARCIAL',
         concluido_em:        new Date().toISOString(),
         registros_credito:   classificados.length,
         registros_empenhos:  empRows.length,

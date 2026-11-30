@@ -21,7 +21,7 @@ async function ultimoSyncId(db: Db): Promise<number> {
   const { data: ultimo } = await db
     .from('sync_log')
     .select('id')
-    .in('status', ['SUCESSO', 'PARCIAL'])
+    .eq('status', 'SUCESSO') // parcial = carga incompleta; o último completo cobre todas as linhas
     .order('id', { ascending: false })
     .limit(1)
     .maybeSingle();

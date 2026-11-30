@@ -14,6 +14,16 @@ export function supabaseAdmin() {
 }
 
 /**
+ * Id do último sync COMPLETO (status SUCESSO). Toda linha atual do crédito tem sync_id >= ele:
+ * num sync parcial, as linhas do lote que falhou ficam com o id do último completo.
+ */
+export async function ultimoSyncCompleto(db: ReturnType<typeof supabaseAdmin>): Promise<number | null> {
+  const { data } = await db.from('sync_log').select('id').eq('status', 'SUCESSO')
+    .order('id', { ascending: false }).limit(1).maybeSingle();
+  return (data as { id?: number } | null)?.id ?? null;
+}
+
+/**
  * Busca todas as linhas de uma query paginando de 1000 em 1000
  * (o PostgREST do Supabase corta qualquer resposta em 1000 linhas, mesmo com .limit maior).
  * `build` deve criar a query do zero a cada chamada e ter ordenação estável.

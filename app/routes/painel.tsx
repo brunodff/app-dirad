@@ -5,7 +5,7 @@ import { useEffect } from 'react';
 import { usePresenca } from '~/lib/usePresenca';
 import { requireUser, getSession, commitSession } from '~/lib/session.server';
 import type { SessionData } from '~/lib/session.server';
-import { supabaseAdmin, fetchAll } from '~/lib/supabase.server';
+import { supabaseAdmin, fetchAll, ultimoSyncCompleto } from '~/lib/supabase.server';
 import { Sidebar } from '~/components/Sidebar';
 import { FeedView, type MovimentoRow } from '~/components/FeedView';
 import { OperacoesView, type ResumoRow } from '~/components/OperacoesView';
@@ -870,19 +870,13 @@ export async function action({ request }: ActionFunctionArgs) {
 
     // 1. Busca os movimentos do último sync (campos brutos + hash).
     //    Linhas de syncs anteriores foram purgadas (IGNORADO) pela ingestão e não devem voltar.
-    const { data: ultimoSync } = await db
-      .from('movimentos_credito')
-      .select('sync_id')
-      .order('sync_id', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const ultimoSyncId = (ultimoSync as { sync_id?: number } | null)?.sync_id;
+    const ultimoSyncId = await ultimoSyncCompleto(db);
     if (ultimoSyncId == null) return Response.json({ erro: 'Nenhum sync encontrado' }, { status: 400 });
 
     const { data: movsArr, error: fetchErr } = await fetchAll<Record<string, unknown>>(() => db
       .from('movimentos_credito')
       .select('operacao,ug_exec_cod,ug_exec_nome,data,nc,descricao,ug_resp_cod,ug_resp_nome,nd_cod,nd_nome,favorecido_cod,favorecido_nome,origem_cod,origem_nome,valor,pedido,exercicio,hash_linha,sync_id')
-      .eq('sync_id', ultimoSyncId)
+      .gte('sync_id', ultimoSyncId)
       .order('id'));
 
     if (fetchErr) return Response.json({ erro: fetchErr.message }, { status: 500 });
@@ -997,9 +991,7 @@ const UGS_COMISSAO_EXTERIOR = new Set(['120090', '120091']); // Washington, Euro
  */
 async function visaoUnidades(db: ReturnType<typeof supabaseAdmin>): Promise<Map<string, VisaoUnidades>> {
   const map = new Map<string, VisaoUnidades>();
-  const { data: ultimoSync } = await db.from('movimentos_credito').select('sync_id')
-    .order('sync_id', { ascending: false }).limit(1).maybeSingle();
-  const ultimoSyncId = (ultimoSync as { sync_id?: number } | null)?.sync_id;
+  const ultimoSyncId = await ultimoSyncCompleto(db);
   if (ultimoSyncId == null) return map;
 
   type Perna = {
@@ -1010,7 +1002,7 @@ async function visaoUnidades(db: ReturnType<typeof supabaseAdmin>): Promise<Map<
   const { data: pernas } = await fetchAll<Perna>(() => db
     .from('movimentos_credito')
     .select('operacao, nc, data, valor, ug_resp_cod, ug_exec_cod, ug_exec_nome, tipo_calculado, descricao, origem_cod, origem_nome')
-    .eq('sync_id', ultimoSyncId)
+    .gte('sync_id', ultimoSyncId)
     .order('id'));
 
   const porOpNc = new Map<string, Map<string, Perna[]>>();

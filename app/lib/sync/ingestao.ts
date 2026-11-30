@@ -92,6 +92,30 @@ export interface ResultadoIngestao {
   erros: string[];
 }
 
+/**
+ * Nome alternativo → nome principal do PI (view operacao_canonica). Se uma operação foi
+ * desativada pelo nome alternativo, a desativação passa para o nome principal, para valer no PI
+ * inteiro. Falha aqui não impede o sync: os nomes ficam como vieram.
+ */
+async function carregarNomesPrincipais(db: ReturnType<typeof supabaseAdmin>, erros: string[]): Promise<Map<string, string>> {
+  const { data, error } = await db.from('operacao_canonica').select('nome, canonico');
+  if (error) {
+    erros.push('Nomes principais dos PIs: ' + error.message);
+    return new Map();
+  }
+  const mapa = new Map((data ?? []).map(r => [String(r.nome), String(r.canonico)]));
+  if (mapa.size === 0) return mapa;
+
+  const { data: config } = await db.from('config_operacoes').select('operacao').in('operacao', [...mapa.keys(), ...mapa.values()]);
+  const existentes = new Set((config ?? []).map(c => String(c.operacao)));
+  for (const [nome, canonico] of mapa) {
+    if (!existentes.has(nome) || existentes.has(canonico)) continue;
+    const { error: e } = await db.from('config_operacoes').update({ operacao: canonico }).eq('operacao', nome);
+    if (e) erros.push(`Desativação de "${nome}" → "${canonico}": ${e.message}`);
+  }
+  return mapa;
+}
+
 export async function ingerir(
   payload: SyncPayload,
   config: ConfigEngine = {},
@@ -123,6 +147,13 @@ export async function ingerir(
       excecoesNC: excecoesNcDb ?? [],
     };
 
+    // ── Nome principal de cada PI ────────────────────────────────────────────
+    // Um PI às vezes chega com dois nomes (ex.: "...AGATA ORIENTAL 2026" e "...2026 - COEX"); sem
+    // unificar, o crédito fica numa operação e a execução na outra. A view vem do relatório
+    // CREDITO_COMAE, que traz o código do PI.
+    const nomePrincipal = await carregarNomesPrincipais(db, erros);
+    const principal = (op: string) => nomePrincipal.get(op) ?? op;
+
     // ── Parse de crédito ─────────────────────────────────────────────────────
     const registrosBrutos: MovimentoCredito[] = [];
     // Diagnóstico: linhas da planilha que não viram movimento (valor 0 ou UG "sem informação")
@@ -130,7 +161,7 @@ export async function ingerir(
     for (const row of payload.credito) {
       try {
         const r = parseLinhaCreditoRecord(row);
-        if (r) registrosBrutos.push(r);
+        if (r) registrosBrutos.push({ ...r, operacao: principal(r.operacao) });
         else if (parseValor(row['VALOR']) !== 0) {
           descartadosCredito.push({
             nc: row['NC'], operacao: row['OPERACAO'], valor: row['VALOR'], nd: row['ND_COD'],
@@ -234,7 +265,7 @@ export async function ingerir(
     for (const row of payload.empenhos) {
       try {
         const e = parseLinhEmpenhosRecord(row);
-        if (e) empRows.push(e);
+        if (e) empRows.push({ ...e, operacao: principal(e.operacao) });
       } catch (ex) {
         erros.push('Parse empenhos: ' + String(ex));
       }

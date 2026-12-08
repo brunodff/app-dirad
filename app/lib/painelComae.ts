@@ -213,7 +213,7 @@ export function classificar(linhas: Linha[]): Classificacao[] {
   }
   const daNC = (l: Linha) => porNC.get(l.nc) ?? [];
 
-  return linhas.map((r) => {
+  const cls: Classificacao[] = linhas.map((r) => {
     const mesmaNC = daNC(r);
     const opCoop = r.opNorm.includes('COOPERACION');
     const opCatrimani = r.opNorm.includes('CATRIMANI');
@@ -269,6 +269,42 @@ export function classificar(linhas: Linha[]): Classificacao[] {
 
     return { ehRecebido, ehDescentralizado, ehSaidaComae, ehDevolucaoComae, visaoRecebido };
   });
+
+  // Só devolve quem recebeu: a "devolução" de uma OM a quem o COMAE ainda não tinha descentralizado nada
+  // naquela operação é crédito da própria OM passado ao COMAE (ex.: COMPREP no Escudo Tinia, por
+  // alteração de UGR) e conta como recebido. Senão o descentralizado fica negativo e o recebido, zerado.
+  const primeiraSaida = new Map<string, string>(); // operação + UGR de destino → data da primeira saída
+  const chaveOM = (op: string, ugResp: string) => op + '\u0000' + ugResp;
+  linhas.forEach((r, i) => {
+    if (!cls[i].ehSaidaComae) return;
+    for (const x of daNC(r)) {
+      if (x.op !== r.op || x.comae || x.fonteExterna || x.valor <= 0 || !x.ncValida) continue;
+      const k = chaveOM(r.op, x.ugResp), d = primeiraSaida.get(k), dr = r.data ?? '';
+      if (d === undefined || dr < d) primeiraSaida.set(k, dr);
+    }
+  });
+  const recebidoDeOM = new Set<Linha>();
+  linhas.forEach((r, i) => {
+    if (!cls[i].ehDevolucaoComae) return;
+    const jaRecebeu = daNC(r).some((x) => {
+      if (x.op !== r.op || x.comae || x.fonteExterna || x.valor >= 0 || !x.ncValida) return false;
+      const d = primeiraSaida.get(chaveOM(r.op, x.ugResp));
+      return d !== undefined && (r.data === null || d <= r.data);
+    });
+    if (!jaRecebeu) {
+      cls[i].ehDevolucaoComae = false;
+      recebidoDeOM.add(r);
+    }
+  });
+  // e a perna da OM nessa NC não é "descentralizado" (devolução) na lista de pedidos
+  if (recebidoDeOM.size) {
+    linhas.forEach((r, i) => {
+      if (!cls[i].ehDescentralizado || r.valor >= 0) return;
+      const doComae = daNC(r).filter((x) => x.comae && x.valor > 0 && x.ncValida);
+      if (doComae.length && doComae.every((x) => recebidoDeOM.has(x))) cls[i].ehDescentralizado = false;
+    });
+  }
+  return cls;
 }
 
 const CORTE_DESCRICAO = 260;

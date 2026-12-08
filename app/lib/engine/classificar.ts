@@ -65,6 +65,30 @@ export function classificar(
     }
   }
 
+  // Só devolve quem recebeu: a "devolução" de uma OM a quem o COMAE ainda não tinha descentralizado nada
+  // na operação é crédito da própria OM passado ao COMAE (ex.: COMPREP no Escudo Tinia) → recebido.
+  const ugrsUnidadePorNC = new Map<string, { pos: Set<string>; neg: Set<string> }>();
+  for (const r of registros) {
+    if (r.ugRespCod === UG_COMAE || ehFonteExterna(r) || r.valor === 0) continue;
+    const u = ugrsUnidadePorNC.get(chaveNC(r)) ?? { pos: new Set<string>(), neg: new Set<string>() };
+    (r.valor > 0 ? u.pos : u.neg).add(r.ugRespCod);
+    ugrsUnidadePorNC.set(chaveNC(r), u);
+  }
+  const primeiraSaida = new Map<string, string>(); // "op|UGR destino" → data da primeira saída do COMAE
+  for (const r of registros) {
+    if (!ehSaidaComae(r, ncEntraUnidade)) continue;
+    for (const ugr of ugrsUnidadePorNC.get(chaveNC(r))?.pos ?? []) {
+      const k = normalizar(r.operacao) + '|' + ugr;
+      const d = primeiraSaida.get(k);
+      if (d === undefined || r.data < d) primeiraSaida.set(k, r.data);
+    }
+  }
+  const ehDevolucao = (r: MovimentoCredito) => ehDevolucaoComae(r, ncNegativaEmUnidade)
+    && [...(ugrsUnidadePorNC.get(chaveNC(r))?.neg ?? [])].some((ugr) => {
+      const d = primeiraSaida.get(normalizar(r.operacao) + '|' + ugr);
+      return d !== undefined && d <= r.data;
+    });
+
   // chaveRecebidaPositiva = "UG_RESP|NC@op" para positivos classificáveis como recebidos.
   // Usado no fallback das negativas (recolhimento por pareamento de NC+op).
   const chaveRecebidaPositiva = new Set<string>();
@@ -87,7 +111,7 @@ export function classificar(
       // Ordem: DESCENTRALIZADO → DEVOLUCAO → RECEBIDO (mirrors Leitor.gs)
       if (ehSaidaComae(r, ncEntraUnidade)) {
         tipos[i] = 'DESCENTRALIZADO';
-      } else if (ehDevolucaoComae(r, ncNegativaEmUnidade)) {
+      } else if (ehDevolucao(r)) {
         tipos[i] = 'DEVOLUCAO';
       } else if (ehRecebidoLinha(r, ncCoopEmaer, chaveRecebidaPositiva, ncEntraUnidade, excecoesNC)) {
         tipos[i] = 'RECEBIDO';
@@ -122,7 +146,7 @@ export function classificar(
 
   // ── 3.ª PASSAGEM: remove devoluções que escaparam para RECEBIDO ───────────
   for (let i = 0; i < n; i++) {
-    if (tipos[i] === 'RECEBIDO' && ehDevolucaoComae(registros[i], ncNegativaEmUnidade)) {
+    if (tipos[i] === 'RECEBIDO' && ehDevolucao(registros[i])) {
       tipos[i] = 'IGNORADO';
     }
   }

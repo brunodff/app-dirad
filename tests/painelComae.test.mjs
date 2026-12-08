@@ -80,6 +80,25 @@ test('NC da DIREF com crédito de órgão de fora (UGR 530012) direto ao GAP-DF 
   ]).map((x) => [x.om, x.valor]), [['BASE AEREA DE ANAPOLIS', 990]], 'a DIREF com UGR da FAB continua apontando o destino');
 });
 
+test('"devolução" de OM a quem o COMAE ainda não tinha descentralizado é recebido (Escudo Tinia)', () => {
+  // O COMPREP passa 300 do crédito dele ao COMAE (alteração de UGR); depois o COMAE manda 20 ao COMPREP,
+  // que devolve 5. Só os 5 são devolução; os 300 são recebido.
+  const DIREF = { ug_exec_cod: '120002', ug_exec_nome: 'DIRETORIA DE ECON E FINANCAS DA AERONAUTICA' };
+  const COMPREP = { ug_resp_cod: '120107', ug_resp_nome: 'COMANDO DE PREPARO' };
+  const d = prepararDadosComae([
+    cred({ ...COMAE, ...DIREF, nc: '2026NC003574', valor: 300, data: '2026-04-27', descricao: 'ALTERACAO DE UGR' }),
+    cred({ ...COMPREP, nc: '2026NC003574', valor: -300, data: '2026-04-27', descricao: 'ALTERACAO DE UGR' }),
+    cred({ ...COMAE, nc: '2026NC007186', valor: -20, data: '2026-07-23' }),
+    cred({ ...COMPREP, ...DIREF, nc: '2026NC007186', valor: 20, data: '2026-07-23' }),
+    cred({ ...COMAE, ...DIREF, nc: '2026NC009021', valor: 5, data: '2026-09-11' }),
+    cred({ ...COMPREP, nc: '2026NC009021', valor: -5, data: '2026-09-11' }),
+  ], [emp({ ...COMAE, a_liquidar: 285 })]);
+  const p = paginaComae(d, F);
+  assert.deepEqual(p.controle.linhas.map((l) => [l.a, l.b, l.e, l.d]), [[300, 15, 285, 0]]);
+  assert.equal(pedidosComae(d, { ...F, visao: 'Descentralizado' }).total, 15,
+    'a perna do COMPREP nos 300 não entra como devolução na lista de pedidos (20 − 5)');
+});
+
 test('faixa de ND: % do total, e visão Descentralizado pela ND de saída', () => {
   const rec = paginaComae(base(), F).nds;
   assert.equal(rec.visao, 'Recebido');

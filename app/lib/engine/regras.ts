@@ -77,6 +77,14 @@ export function ehUgExecDiretoria(r: MovimentoCredito): boolean {
   return RE_UG_DIRETORIA.test(normalizar(r.ugExecNome));
 }
 
+/**
+ * Perna da Diretoria com UGR de fora da Aeronáutica (código que não começa por 12): é o órgão que
+ * paga a operação (ex.: Defesa Civil, UGR 530012), não uma unidade que recebe do COMAE ou devolve a ele.
+ */
+export function ehFonteExterna(r: MovimentoCredito): boolean {
+  return ehUgExecDiretoria(r) && !/^12\d{4}$/.test(r.ugRespCod.replace(/\D/g, ''));
+}
+
 // ── HELPERS INTERNOS ─────────────────────────────────────────────────────────
 
 /** GOTA e TOTEQ usam regra ampla: todo positivo que chega ao COMAE entra. */

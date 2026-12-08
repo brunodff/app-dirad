@@ -17,6 +17,7 @@ import {
   ehRecebidoUnidades,
   ehSaidaComae,
   ehDevolucaoComae,
+  ehFonteExterna,
   subOpDe,
 } from './regras';
 import type {
@@ -53,10 +54,12 @@ export function classificar(
   const ncCoopEmaer = construirSetsCooperacion(registros);
 
   // Chaveados por NC+operação — evita pareamento cruzado entre operações distintas.
+  // A perna da DIREF com UGR de fora da FAB (ex.: Defesa Civil no MAFFS) é a origem do crédito, não uma
+  // unidade: a NC que ela manda ao GAP-DF com UGR COMAE é recebimento, não devolução.
   const ncEntraUnidade      = new Set<string>();
   const ncNegativaEmUnidade = new Set<string>();
   for (const r of registros) {
-    if (r.ugRespCod !== UG_COMAE) {
+    if (r.ugRespCod !== UG_COMAE && !ehFonteExterna(r)) {
       if (r.valor > 0) ncEntraUnidade.add(chaveNC(r));
       if (r.valor < 0) ncNegativaEmUnidade.add(chaveNC(r));
     }
@@ -128,7 +131,7 @@ export function classificar(
   // Para linhas DESCENTRALIZADO, exibe a unidade que recebeu o crédito.
   const destinoPorNC = new Map<string, { cod: string; nome: string }>();
   for (const r of registros) {
-    if (r.valor > 0 && r.ugRespCod !== UG_COMAE && !destinoPorNC.has(chaveNC(r))) {
+    if (r.valor > 0 && r.ugRespCod !== UG_COMAE && !ehFonteExterna(r) && !destinoPorNC.has(chaveNC(r))) {
       destinoPorNC.set(chaveNC(r), { cod: r.ugRespCod, nome: r.ugRespNome });
     }
   }

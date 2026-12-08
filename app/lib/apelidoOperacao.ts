@@ -6,6 +6,7 @@ const APELIDOS: Array<{ match: RegExp; label: string }> = [
   { match: /OP\s+CATRIMANI\s+II/i,             label: 'CATRIMANI II / ZIDA' },
   { match: /\bCOP\s*30\b/i,                    label: 'COP30' },
   { match: /\bBRICS\b/i,                       label: 'BRICS' },
+  { match: /^ESTADO DO AMAZONAS\.?$/i,         label: 'MAFFS' },     // PI AM0000HSOU0 (combate a incêndio)
 ];
 
 export function apelidoOperacao(op: string): string {

@@ -32,6 +32,7 @@ import { gerarSiscodecPDF } from '~/lib/gerar-siscodec-pdf.server';
 import { classificar } from '~/lib/engine/classificar';
 import { UG_COMAE } from '~/lib/engine/regras';
 import { creditoDireto, type ConciliacaoUnidades, type MovUnidade, type VisaoUnidades } from '~/components/Conciliacao';
+import { calcularVisaoUnidades, type PernaCredito } from '~/lib/visaoUnidades';
 import type { MovimentoCredito, ConfigEngine } from '~/lib/engine/types';
 
 function buildConviteHtml({ email, actionLink, perfil, convidadoPor }: {
@@ -963,85 +964,16 @@ export async function action({ request }: ActionFunctionArgs) {
   return Response.json({ erro: 'Intent inválido' }, { status: 400 });
 }
 
-const UG_EME = '160087'; // Estado-Maior do Exército (destaques à FAB)
-
-/** Quem pediu/mandou o crédito: órgão do "PEDIDO NR …/ÓRGÃO/AAAA" ou, sem pedido, a UG de origem. */
-function origemCredito(p: { descricao: string; origem_cod: string; origem_nome: string }): string {
-  const org = p.descricao.match(/PEDIDO NR\s*\d+\s*\/\s*([A-Z0-9-]+)\s*\//)?.[1];
-  if (org) return org;
-  if (p.origem_cod === UG_EME) return 'Exército (destaque)';
-  if (p.origem_cod === '120002') return 'DIRAD';
-  if (p.origem_cod === '121002') return 'DIRAD – Fundo Aeronáutico';
-  return (p.origem_nome || p.origem_cod || 'origem não identificada').trim();
-}
-
-// UGs do circuito de câmbio: o CELOG devolve o crédito ("RMJ ATD PED …/DIRMAB") para o
-// fechamento de câmbio e ele reaparece numa comissão no exterior ("RMJ …").
-const UG_CELOG = '120071';
-const UGS_COMISSAO_EXTERIOR = new Set(['120090', '120091']); // Washington, Europa
-
-/**
- * Visão das unidades por operação, a partir do último sync (todas as pernas, inclusive IGNORADO).
- *
- * Para cada NC: movimentação = (soma das pernas fora do COMAE) − (o que o COMAE descentralizou
- * ou recebeu de volta nessa NC). O que sobra é o que as unidades movimentaram por conta própria
- * depois de receber (remanejamentos, câmbio, correções de UGR) ou recebidas direto, sem o COMAE.
- *
- * Recebido pelas unidades (= descentralizado) + Σ movimentações = crédito atual (bate com a Execução).
- */
+/** Visão das unidades por operação, a partir do último sync (todas as pernas, inclusive IGNORADO). */
 async function visaoUnidades(db: ReturnType<typeof supabaseAdmin>): Promise<Map<string, VisaoUnidades>> {
-  const map = new Map<string, VisaoUnidades>();
   const ultimoSyncId = await ultimoSyncCompleto(db);
-  if (ultimoSyncId == null) return map;
-
-  type Perna = {
-    operacao: string; nc: string; data: string; valor: number; ug_resp_cod: string;
-    ug_exec_cod: string; ug_exec_nome: string; tipo_calculado: string; descricao: string;
-    origem_cod: string; origem_nome: string;
-  };
-  const { data: pernas } = await fetchAll<Perna>(() => db
+  if (ultimoSyncId == null) return new Map();
+  const { data: pernas } = await fetchAll<PernaCredito>(() => db
     .from('movimentos_credito')
-    .select('operacao, nc, data, valor, ug_resp_cod, ug_exec_cod, ug_exec_nome, tipo_calculado, descricao, origem_cod, origem_nome')
+    .select('operacao, nc, data, valor, ug_resp_cod, ug_resp_nome, ug_exec_cod, ug_exec_nome, nd_cod, tipo_calculado, descricao, origem_cod, origem_nome')
     .gte('sync_id', ultimoSyncId)
     .order('id'));
-
-  const porOpNc = new Map<string, Map<string, Perna[]>>();
-  for (const p of pernas) {
-    const ncs = porOpNc.get(p.operacao) ?? new Map<string, Perna[]>();
-    const ls = ncs.get(p.nc) ?? [];
-    ls.push(p);
-    ncs.set(p.nc, ls);
-    porOpNc.set(p.operacao, ncs);
-  }
-
-  const r2 = (v: number) => Math.round(v * 100) / 100;
-  for (const [operacao, ncs] of porOpNc) {
-    let atual = 0;
-    const itens: MovUnidade[] = [];
-    for (const [nc, ls] of ncs) {
-      const unid  = ls.filter(p => p.ug_resp_cod !== UG_COMAE);
-      const somaUnid = unid.reduce((s, p) => s + Number(p.valor), 0);
-      const viaComae = -ls
-        .filter(p => p.ug_resp_cod === UG_COMAE && (p.tipo_calculado === 'DESCENTRALIZADO' || p.tipo_calculado === 'DEVOLUCAO'))
-        .reduce((s, p) => s + Number(p.valor), 0);
-      atual += somaUnid;
-      const valor = r2(somaUnid - viaComae);
-      if (Math.abs(valor) < 0.01 || unid.length === 0) continue;
-
-      const ref = unid.reduce((a, p) => (Math.abs(p.valor) > Math.abs(a.valor) ? p : a));
-      const cambio =
-        (valor < 0 && unid.some(p => p.ug_exec_cod === UG_CELOG && /RMJ/.test(p.descricao) && /DIRMAB/.test(p.descricao))) ||
-        (valor > 0 && unid.some(p => UGS_COMISSAO_EXTERIOR.has(p.ug_exec_cod) && /RMJ/.test(p.descricao)));
-      itens.push({
-        nc, valor, data: ref.data, ug: ref.ug_exec_nome, descricao: ref.descricao,
-        tipo: cambio ? 'cambio' : valor > 0 ? 'entrada' : 'saida',
-        origem: origemCredito(ref),
-      });
-    }
-    itens.sort((a, b) => Math.abs(b.valor) - Math.abs(a.valor));
-    map.set(operacao, { atual: r2(atual), itens });
-  }
-  return map;
+  return calcularVisaoUnidades(pernas);
 }
 
 export async function loader({ request }: LoaderFunctionArgs) {

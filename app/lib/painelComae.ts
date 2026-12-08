@@ -134,6 +134,12 @@ const ROTULOS: Record<string, string> = {
   'GARANTIA DE VOTACAO E APURACAO - AERONAUTICA': 'GVA - Terrestre',
   'OPERACAO GOTA': 'TED.GOTA',
   'TED - TRANSP. ORGAOS E EQUIPES': 'TED.TOTEQ',
+  'ESTADO DO AMAZONAS.': 'MAFFS', // PI AM0000HSOU0 (combate a incêndio)
+};
+/** Nomes do filtro de operação que não saem da regra geral (o PI tem nome de lugar, não da operação). */
+const CURTAS: Record<string, string> = {
+  'OP CATRIMANI II': 'CATRIMANI II / ZIDA 41',
+  'ESTADO DO AMAZONAS.': 'MAFFS',
 };
 /** OP_LABEL: rótulo de exibição da operação efetiva. */
 export const rotuloOperacao = (opEf: string) => ROTULOS[opEf] ?? opEf;
@@ -141,7 +147,7 @@ export const rotuloOperacao = (opEf: string) => ROTULOS[opEf] ?? opEf;
 /** OPERACAO_CURTA: nome do filtro de operação. */
 export function operacaoCurta(op: string): string {
   const t = op.split('OPERACAO ').join('Op. ').split('EXERCICIO ').join('Ex. ');
-  return (t === 'OP CATRIMANI II' ? 'CATRIMANI II / ZIDA 41' : t).trim().replace(/\s{2,}/g, ' ');
+  return (CURTAS[t] ?? t).trim().replace(/\s{2,}/g, ' ');
 }
 
 export function pedidoLimpo(p: string | null): string {
@@ -173,6 +179,8 @@ type Linha = {
   origemNorm: string; ugResp: string; ugRespNome: string; ugExec: string; ugExecNome: string;
   nd: string; ndNome: string; valor: number; data: string | null; pedido: string | null;
   comae: boolean; diretoria: boolean;
+  /** Perna da DIREF com UGR de fora da Aeronáutica: é quem paga a operação, não uma unidade. */
+  fonteExterna: boolean;
 };
 
 function linhaDe(c: CreditoBD): Linha {
@@ -180,13 +188,14 @@ function linhaDe(c: CreditoBD): Linha {
   const ugResp = cod(c.ug_resp_cod);
   const ugExec = cod(c.ug_exec_cod);
   const ugExecNome = txt(c.ug_exec_nome);
+  const diretoria = UGS_DIRETORIA.has(ugExec) || ugExecNome.toUpperCase().includes('DIRETORIA DE ECON');
   return {
     ano: anoDaLinha(c.data, c.nc), op: txt(c.operacao), opNorm: normTexto(c.operacao), nc,
     ncValida: /NC/i.test(nc), descNorm: normTexto(c.descricao), desc: txt(c.descricao),
     origemNorm: normTexto(c.origem_nome), ugResp, ugRespNome: txt(c.ug_resp_nome), ugExec, ugExecNome,
     nd: cod(c.nd_cod), ndNome: txt(c.nd_nome), valor: num(c.valor), data: c.data ? c.data.slice(0, 10) : null,
     pedido: c.pedido, comae: ugResp === UG_COMAE,
-    diretoria: UGS_DIRETORIA.has(ugExec) || ugExecNome.toUpperCase().includes('DIRETORIA DE ECON'),
+    diretoria, fonteExterna: diretoria && !/^12\d{4}$/.test(ugResp),
   };
 }
 
@@ -210,7 +219,9 @@ export function classificar(linhas: Linha[]): Classificacao[] {
     const opCatrimani = r.opNorm.includes('CATRIMANI');
     const ncCoopEmaer = opCoop && mesmaNC.some((x) =>
       x.valor < 0 && x.nd === '339000' && x.opNorm.includes('COOPERACION') && x.origemNorm.includes('DIRETORIA DE ECON'));
-    const ncEntraUnidade = r.ncValida && mesmaNC.some((x) => x.op === r.op && !x.comae && x.valor > 0 && x.ncValida);
+    // A perna da DIREF com UGR de fora da FAB (ex.: Defesa Civil no MAFFS) é a origem do crédito: a NC que
+    // ela manda ao GAP-DF com UGR COMAE é recebimento do COMAE, não devolução de unidade.
+    const ncEntraUnidade = r.ncValida && mesmaNC.some((x) => x.op === r.op && !x.comae && !x.fonteExterna && x.valor > 0 && x.ncValida);
     const ncSaiComae = r.ncValida && mesmaNC.some((x) => x.comae && x.valor < 0 && x.ncValida);
     const ncEntraComae = r.ncValida && mesmaNC.some((x) => x.comae && x.valor > 0 && x.ncValida);
     const rmjInterno = !r.comae
@@ -247,7 +258,7 @@ export function classificar(linhas: Linha[]): Classificacao[] {
 
     // EH_SAIDA_COMAE / EH_DEVOLUCAO_COMAE (linha do próprio COMAE; pareamento por NC + OPERACAO)
     const ehSaidaComae = r.ncValida && r.comae && r.valor < 0 && ncEntraUnidade && !t.includes('CORRECAO DE UGR');
-    const temNegativaEmUnidade = mesmaNC.some((x) => x.op === r.op && !x.comae && x.valor < 0 && x.ncValida);
+    const temNegativaEmUnidade = mesmaNC.some((x) => x.op === r.op && !x.comae && !x.fonteExterna && x.valor < 0 && x.ncValida);
     const ehDevolucaoComae = r.ncValida && r.comae && r.valor > 0 && temNegativaEmUnidade
       && !t.includes('CORRECAO DE UGR') && !t.includes('ANULACAO PARA DESCENTRALIZACAO');
 
@@ -279,7 +290,7 @@ type Destino = { om: string; omCod: string; fracao: number };
  * Com mais de uma unidade na NC, o valor é repartido na proporção de cada uma.
  */
 function destinosDe(l: Linha, k: 'S' | 'D', daNC: Linha[]): Destino[] {
-  let cand = daNC.filter((x) => x.op === l.op && !x.comae && x.ncValida && (k === 'S' ? x.valor > 0 : x.valor < 0));
+  let cand = daNC.filter((x) => x.op === l.op && !x.comae && !x.fonteExterna && x.ncValida && (k === 'S' ? x.valor > 0 : x.valor < 0));
   const mesmaNd = cand.filter((x) => x.nd === l.nd);
   if (mesmaNd.length) cand = mesmaNd;
   const porUG = new Map<string, { om: string; omCod: string; v: number }>();

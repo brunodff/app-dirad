@@ -60,6 +60,26 @@ test('linha sem nota de crédito válida (-9) não pareia', () => {
   assert.equal(d.comae[0].k, 'A');
 });
 
+test('NC da DIREF com crédito de órgão de fora (UGR 530012) direto ao GAP-DF com UGR COMAE é recebido, não devolução', () => {
+  // MAFFS: a Defesa Civil paga pela DIREF; a DIREF manda 1000 ao COMAE (no GAP-DF), depois anula 990 de lá
+  // para a BAAN (a perna da DIREF leva a UGR da BAAN) e o COMAE empenha os 10 que ficaram.
+  const DIREF = { ug_exec_cod: '120002', ug_exec_nome: 'DIRETORIA DE ECON E FINANCAS DA AERONAUTICA' };
+  const GAPDF = { ...COMAE, ug_exec_cod: '120625', ug_exec_nome: 'GRUPAMENTO DE APOIO DO DISTRITO FED' };
+  const op = { operacao: 'ESTADO DO AMAZONAS.', nd_cod: '339015' };
+  const d = prepararDadosComae([
+    cred({ ...op, ...DIREF, nc: '2026NC014280', valor: -1000, ug_resp_cod: '530012', ug_resp_nome: 'DEFESA CIVIL' }),
+    cred({ ...op, ...GAPDF, nc: '2026NC014280', valor: 1000 }),
+    cred({ ...op, ...GAPDF, nc: '2026NC014318', valor: -990, descricao: 'ANULACAO PARA CUSTEAR DIARIAS - MAFFS' }),
+    cred({ ...op, ...DIREF, nc: '2026NC014318', valor: 990, ug_resp_cod: '120624', ug_resp_nome: 'BASE AEREA DE ANAPOLIS' }),
+  ], [emp({ ...op, ...COMAE, a_liquidar: 10 })]);
+  const p = paginaComae(d, F);
+  assert.deepEqual(p.controle.linhas.map((l) => [l.rotulo, l.a, l.b, l.e, l.d]), [['MAFFS', 1000, 990, 10, 0]]);
+  assert.deepEqual(descentralizacoesComae([
+    cred({ ...op, ...GAPDF, nc: '2026NC014318', valor: -990 }),
+    cred({ ...op, ...DIREF, nc: '2026NC014318', valor: 990, ug_resp_cod: '120624', ug_resp_nome: 'BASE AEREA DE ANAPOLIS' }),
+  ]).map((x) => [x.om, x.valor]), [['BASE AEREA DE ANAPOLIS', 990]], 'a DIREF com UGR da FAB continua apontando o destino');
+});
+
 test('faixa de ND: % do total, e visão Descentralizado pela ND de saída', () => {
   const rec = paginaComae(base(), F).nds;
   assert.equal(rec.visao, 'Recebido');
@@ -126,6 +146,8 @@ test('nomes das operações: efetiva, rótulo e nome curto do filtro', () => {
   assert.equal(rotuloOperacao('GARANTIA DE VOTACAO E APURACAO - AERONAUTICA'), 'GVA - Terrestre');
   assert.equal(rotuloOperacao('OPERACAO GOTA'), 'TED.GOTA');
   assert.equal(operacaoCurta('OP CATRIMANI II'), 'CATRIMANI II / ZIDA 41');
+  assert.equal(rotuloOperacao('ESTADO DO AMAZONAS.'), 'MAFFS');
+  assert.equal(operacaoCurta('ESTADO DO AMAZONAS.'), 'MAFFS');
   assert.equal(operacaoCurta('EXERCICIO CONJUNTO PERSEU'), 'Ex. CONJUNTO PERSEU');
   assert.equal(operacaoCurta('OPERACAO ACOLHIDA'), 'Op. ACOLHIDA');
 });

@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { apelidoOperacao } from '~/lib/apelidoOperacao';
 import { totalValores, type ComparativoDados, type LinhaComparativo, type Valores } from '~/lib/creditoComae';
+import { ROTULO_COMPONENTE, type Componente } from '~/lib/componenteClhv';
 
 // ── Formatação ────────────────────────────────────────────────────────────────
 
@@ -31,12 +32,18 @@ function dataBr(iso: string | null): string {
 
 // ── Visões ────────────────────────────────────────────────────────────────────
 
-type Visao = 'nd' | 'recebedor';
+type Visao = 'componente' | 'nd' | 'recebedor';
 
-const VISOES: Record<Visao, { rotulo: string; col: [string, string]; cor: [string, string]; f: (v: Valores) => [number, number] }> = {
+const VISOES: Record<Visao, { rotulo: string; col: string[]; cor: string[]; f: (v: Valores) => number[] }> = {
+  componente: {
+    rotulo: 'Por componente (CLHV)',
+    col: ['Combustível', 'Suprimento · material', 'Manutenção · serviço', 'Sem identificação'],
+    cor: ['#F0A04B', '#D9C35B', '#8B9CF6', '#6B7A90'],
+    f: v => [v.comb, v.sup, v.mnt, v.out],
+  },
   nd: {
     rotulo: 'Por natureza',
-    col: ['339030 · Combustível/material', '339039 · Manutenção'],
+    col: ['339030 · Material de consumo', '339039 · Serviços'],
     cor: ['#F0A04B', '#8B9CF6'],
     f: v => [v.celog30 + v.dirmab30, v.celog39 + v.dirmab39],
   },
@@ -48,15 +55,19 @@ const VISOES: Record<Visao, { rotulo: string; col: [string, string]; cor: [strin
   },
 };
 
+const COR_COMPONENTE: Record<Componente, string> = {
+  combustivel: '#F0A04B', suprimento: '#D9C35B', manutencao: '#8B9CF6', misto: '#B99A6B', sem: '#6B7A90',
+};
+
 const COR_ANT = '#6B7A90';
 const COR_ATUAL = '#5FA8E0';
 
 function somar(linhas: LinhaComparativo[], ano: number): Valores {
-  const t: Valores = { celog30: 0, celog39: 0, dirmab30: 0, dirmab39: 0 };
+  const t: Valores = { celog30: 0, celog39: 0, dirmab30: 0, dirmab39: 0, comb: 0, sup: 0, mnt: 0, out: 0 };
   for (const l of linhas) {
     const v = l.porAno[ano];
     if (!v) continue;
-    t.celog30 += v.celog30; t.celog39 += v.celog39; t.dirmab30 += v.dirmab30; t.dirmab39 += v.dirmab39;
+    for (const k of Object.keys(t) as (keyof Valores)[]) t[k] += v[k];
   }
   return t;
 }
@@ -115,12 +126,13 @@ function Grafico({ linhas, anoAnt, anoAtual }: { linhas: LinhaComparativo[]; ano
 // ── Tabela ────────────────────────────────────────────────────────────────────
 
 function Celulas({ v, visao }: { v: Valores | undefined; visao: Visao }) {
-  const [c1, c2] = v ? VISOES[visao].f(v) : [0, 0];
+  const cols = v ? VISOES[visao].f(v) : VISOES[visao].col.map(() => 0);
   return (
     <>
-      <td className="px-3 py-2 text-right tabular-nums text-slate-300">{brl(c1)}</td>
-      <td className="px-3 py-2 text-right tabular-nums text-slate-300">{brl(c2)}</td>
-      <td className="px-3 py-2 text-right tabular-nums text-white font-semibold" style={{ borderRight: '1px solid #1E3050' }}>{brl(c1 + c2)}</td>
+      {cols.map((c, i) => <td key={i} className="px-3 py-2 text-right tabular-nums text-slate-300">{brl(c)}</td>)}
+      <td className="px-3 py-2 text-right tabular-nums text-white font-semibold" style={{ borderRight: '1px solid #1E3050' }}>
+        {brl(cols.reduce((s, c) => s + c, 0))}
+      </td>
     </>
   );
 }
@@ -142,6 +154,9 @@ function DetalheNcs({ linha, anoAnt, anoAtual, colSpan }: { linha: LinhaComparat
                   <td className="py-1 pr-3 font-mono text-slate-400" title={n.nc ? undefined : "Troca de UGR na DIRAD, em documento sem NC"}>{n.nc ?? "sem NC"}</td>
                   <td className="py-1 pr-3 font-mono text-slate-400">{n.nd}</td>
                   <td className="py-1 pr-3 text-slate-400">{n.recebedor}</td>
+                  <td className="py-1 pr-3 whitespace-nowrap">
+                    <ComponenteChip componente={n.componente ?? 'sem'} chegadaNc={n.chegadaNc ?? null} chegadaNd={n.chegadaNd ?? null} nd={n.nd} />
+                  </td>
                   <td className="py-1 pr-3 text-slate-500 whitespace-nowrap" title="Órgão do pedido citado na NC">{n.pedido}</td>
                   <td className="py-1 pr-3 text-right tabular-nums whitespace-nowrap" style={{ color: n.valor < 0 ? '#E06A6A' : '#CBD5E1' }}>{brl(n.valor)}</td>
                   <td className="py-1 text-slate-500 truncate max-w-[520px]" title={n.descricao}>{n.descricao}</td>
@@ -155,10 +170,30 @@ function DetalheNcs({ linha, anoAnt, anoAtual, colSpan }: { linha: LinhaComparat
   );
 }
 
+/** Componente do CLHV do documento e a nota da DIREF ao CELOG que o definiu (com a ND de chegada, se mudou). */
+function ComponenteChip({ componente, chegadaNc, chegadaNd, nd }: {
+  componente: Componente; chegadaNc: string | null; chegadaNd: string | null; nd: string;
+}) {
+  const cor = COR_COMPONENTE[componente];
+  const trocouNd = chegadaNd && chegadaNd !== nd;
+  const dica = chegadaNc
+    ? `Pela nota de chegada ao CELOG ${chegadaNc}${trocouNd ? ` (chegou em ${chegadaNd}: troca de ND no caminho)` : ''}`
+    : componente === 'sem' ? 'A descrição não diz o componente e não há nota de chegada de mesmo valor'
+    : 'Pela descrição deste documento (sem nota de chegada de mesmo valor)';
+  return (
+    <span title={dica} className="inline-flex items-center gap-1">
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-medium" style={{ color: cor, background: `${cor}1F`, border: `1px solid ${cor}55` }}>
+        {ROTULO_COMPONENTE[componente]}
+      </span>
+      {chegadaNc && <span className="font-mono text-[10px] text-slate-600">→ {chegadaNc.slice(4)}{trocouNd ? ` · ${chegadaNd}` : ''}</span>}
+    </span>
+  );
+}
+
 // ── View ──────────────────────────────────────────────────────────────────────
 
 export function ComparativoView({ dados }: { dados: ComparativoDados | null }) {
-  const [visao, setVisao] = useState<Visao>('nd');
+  const [visao, setVisao] = useState<Visao>('componente');
   const [aberta, setAberta] = useState<string | null>(null);
 
   const anoAtual = dados?.anos.at(-1) ?? new Date().getFullYear();
@@ -169,7 +204,8 @@ export function ComparativoView({ dados }: { dados: ComparativoDados | null }) {
   );
   const tAnt = somar(linhas, anoAnt), tAtual = somar(linhas, anoAtual);
   const cfg = VISOES[visao];
-  const [a1, a2] = cfg.f(tAnt), [b1, b2] = cfg.f(tAtual);
+  const colsAnt = cfg.f(tAnt), colsAtual = cfg.f(tAtual);
+  const totAnt = colsAnt.reduce((s, c) => s + c, 0), totAtual = colsAtual.reduce((s, c) => s + c, 0);
 
   if (!dados || dados.anos.length === 0) {
     return (
@@ -183,14 +219,14 @@ export function ComparativoView({ dados }: { dados: ComparativoDados | null }) {
     );
   }
 
-  const COLS = 9;
+  const COLS = 1 + 2 * (cfg.col.length + 1) + 2;
   return (
     <div>
       <div className="px-5 py-4 border-b flex items-center justify-between gap-4 flex-wrap" style={{ background: '#080F1F', borderColor: '#1E3050' }}>
         <div>
           <h2 className="text-sm font-bold text-white mb-0.5">Comparativo {anoAnt} × {anoAtual}</h2>
           <p className="text-[10px] text-slate-500">
-            Crédito descentralizado pelo COMAE para o CELOG (combustível, 339030) e a DIRMAB (manutenção de aeronaves, 339039)
+            Crédito do CLHV descentralizado pelo COMAE para o CELOG (UGR 120071) e a DIRMAB (UGR 120038), em 339030 e 339039
           </p>
         </div>
         <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid #1E3050' }}>
@@ -209,10 +245,11 @@ export function ComparativoView({ dados }: { dados: ComparativoDados | null }) {
       </div>
 
       {/* Resumo */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 px-5 py-4 border-b" style={{ borderColor: '#1E3050', background: '#080F1F' }}>
-        <Card destaque titulo="Total — todas as operações" antes={a1 + a2} depois={b1 + b2} anoAnt={anoAnt} anoAtual={anoAtual} />
-        <Card titulo={cfg.col[0]} antes={a1} depois={b1} anoAnt={anoAnt} anoAtual={anoAtual} />
-        <Card titulo={cfg.col[1]} antes={a2} depois={b2} anoAnt={anoAnt} anoAtual={anoAtual} />
+      <div className="grid gap-3 px-5 py-4 border-b" style={{ borderColor: '#1E3050', background: '#080F1F', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
+        <Card destaque titulo="Total — todas as operações" antes={totAnt} depois={totAtual} anoAnt={anoAnt} anoAtual={anoAtual} />
+        {cfg.col.map((titulo, i) => (
+          <Card key={titulo} titulo={titulo} antes={colsAnt[i]} depois={colsAtual[i]} anoAnt={anoAnt} anoAtual={anoAtual} />
+        ))}
       </div>
 
       <div className="p-5 space-y-5">
@@ -231,19 +268,20 @@ export function ComparativoView({ dados }: { dados: ComparativoDados | null }) {
         {/* Tabela */}
         <section className="rounded-2xl overflow-hidden" style={{ background: '#101C33', border: '1px solid #1E3050' }}>
           <div className="overflow-x-auto">
-            <table className="w-full text-xs" style={{ minWidth: 1100 }}>
+            <table className="w-full text-xs" style={{ minWidth: cfg.col.length > 2 ? 1500 : 1100 }}>
               <thead>
                 <tr style={{ background: '#080F1F' }}>
                   <th rowSpan={2} className="px-3 py-2 text-left text-[10px] text-slate-500 font-medium" style={{ borderRight: '1px solid #1E3050' }}>Operação</th>
-                  <th colSpan={3} className="px-3 pt-2 text-center text-[11px] font-semibold" style={{ color: COR_ANT, borderRight: '1px solid #1E3050' }}>{anoAnt}</th>
-                  <th colSpan={3} className="px-3 pt-2 text-center text-[11px] font-semibold" style={{ color: COR_ATUAL, borderRight: '1px solid #1E3050' }}>{anoAtual}</th>
+                  <th colSpan={cfg.col.length + 1} className="px-3 pt-2 text-center text-[11px] font-semibold" style={{ color: COR_ANT, borderRight: '1px solid #1E3050' }}>{anoAnt}</th>
+                  <th colSpan={cfg.col.length + 1} className="px-3 pt-2 text-center text-[11px] font-semibold" style={{ color: COR_ATUAL, borderRight: '1px solid #1E3050' }}>{anoAtual}</th>
                   <th colSpan={2} className="px-3 pt-2 text-center text-[11px] font-semibold text-slate-400">Variação</th>
                 </tr>
                 <tr style={{ background: '#080F1F', borderBottom: '1px solid #1E3050' }}>
                   {[0, 1].map(i => (
                     <Fragment key={i}>
-                      <th className="px-3 pb-2 text-right text-[10px] font-medium" style={{ color: cfg.cor[0] }}>{cfg.col[0]}</th>
-                      <th className="px-3 pb-2 text-right text-[10px] font-medium" style={{ color: cfg.cor[1] }}>{cfg.col[1]}</th>
+                      {cfg.col.map((c, j) => (
+                        <th key={c} className="px-3 pb-2 text-right text-[10px] font-medium" style={{ color: cfg.cor[j] }}>{c}</th>
+                      ))}
                       <th className="px-3 pb-2 text-right text-[10px] text-slate-400 font-medium" style={{ borderRight: '1px solid #1E3050' }}>Total</th>
                     </Fragment>
                   ))}
@@ -256,7 +294,7 @@ export function ComparativoView({ dados }: { dados: ComparativoDados | null }) {
                   <td className="px-3 py-2.5 font-bold text-white" style={{ borderRight: '1px solid #1E3050' }}>TOTAL — todas as operações</td>
                   <Celulas v={tAnt} visao={visao} />
                   <Celulas v={tAtual} visao={visao} />
-                  <LinhaVariacao antes={a1 + a2} depois={b1 + b2} />
+                  <LinhaVariacao antes={totAnt} depois={totAtual} />
                 </tr>
                 {linhas.map(l => {
                   const ant = totalValores(l.porAno[anoAnt]), atual = totalValores(l.porAno[anoAtual]);
@@ -293,10 +331,18 @@ export function ComparativoView({ dados }: { dados: ComparativoDados | null }) {
         <section className="rounded-lg px-4 py-3 text-[11px] leading-relaxed space-y-1" style={{ background: '#0F1E36', border: '1px solid #24406A', color: '#A9C4E8' }}>
           <p className="font-semibold text-white">Como os valores são calculados</p>
           <p>
-            Soma o que o COMAE descentralizou para o CELOG (UGR 120071, combustível) e para a DIRMAB (UGR 120038, manutenção) em
+            Soma o que o COMAE descentralizou para o CELOG (UGR 120071) e para a DIRMAB (UGR 120038) em
             339030 e 339039, menos o que eles devolveram ao COMAE. Em {anoAtual} é o mesmo cálculo do Descentralizado do Painel COMAE
             (filtre a OM CELOG ou DIRMAB lá e os valores batem). Em {anoAnt} a passagem do crédito da UGR do COMAE para a do
             CELOG/DIRMAB era feita na DIRAD em documento sem NC; ela é lida do relatório CREDITO_COMAE.
+          </p>
+          <p>
+            <span className="text-white">Por componente (CLHV):</span> a nota da passagem do COMAE quase sempre diz só "material de
+            consumo" ou "serviço". O componente vem da nota seguinte, da DIREF ao CELOG, achada pelo mesmo valor, ano, operação e
+            UGR ("COMBUST AVC" ou "CLHV (COMB)" = combustível; "SUP/MANUT AVC" ou "CLHV (SUP/MN)" = suprimento em 339030 ou
+            manutenção em 339039). Vale a ND de chegada, porque às vezes ela muda no caminho (troca de QDD). Sem nota de chegada,
+            vale a descrição do próprio documento. "Sem identificação" inclui notas que citam combustível e suprimento juntos e
+            créditos que não são do CLHV (ex.: Semana da Pátria). Abra a operação para ver o componente e a nota de cada documento.
           </p>
           <p>
             Crédito que chegou ao CELOG/DIRMAB por outros órgãos (EMAER, COMGAP, COMPREP) sem passar pelo COMAE não entra. A mesma

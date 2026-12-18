@@ -6,6 +6,7 @@
  */
 
 import { parseData, parseValor, normalizaNd, normalizaUg } from './engine/normalizar';
+import { chegadasDoRelatorio, classificarPassagens, type Componente } from './componenteClhv';
 
 // ── Leitura da aba ────────────────────────────────────────────────────────────
 
@@ -72,12 +73,23 @@ const UG_COMAE = '120115';
 export const RECEBEDORES: Record<string, 'CELOG' | 'DIRMAB'> = { '120071': 'CELOG', '120038': 'DIRMAB' };
 export const NDS_COMPARATIVO = ['339030', '339039'] as const;
 
-export type Valores = { celog30: number; celog39: number; dirmab30: number; dirmab39: number };
+/**
+ * Por ND e recebedor (celog30…dirmab39) e por componente do CLHV (comb, sup, mnt; out = misto ou sem
+ * identificação). As duas divisões somam o mesmo total.
+ */
+export type Valores = {
+  celog30: number; celog39: number; dirmab30: number; dirmab39: number;
+  comb: number; sup: number; mnt: number; out: number;
+};
 
 /** Uma descentralização do COMAE para CELOG/DIRMAB (valor +) ou devolução deles ao COMAE (−). */
 export type ItemComparativo = {
   ano: number; op: string; pi: string; nc: string | null; data: string | null; nd: string;
   recebedor: 'CELOG' | 'DIRMAB'; valor: number; descricao: string;
+  /** Componente do CLHV (aplicarComponentes); sem ele, conta como sem identificação. */
+  componente?: Componente;
+  /** Nota da DIREF ao CELOG que levou esse crédito, quando achada (e a ND dela). */
+  chegadaNc?: string | null; chegadaNd?: string | null;
 };
 export type NcComparativo = Omit<ItemComparativo, 'op' | 'pi'> & {
   /** Órgão do "PEDIDO NR …/ÓRGÃO/AAAA" citado no documento (COMAE, EMAER-5SC2, COMPREP…). */
@@ -92,7 +104,10 @@ export type LinhaComparativo = {
 };
 export type ComparativoDados = { anos: number[]; linhas: LinhaComparativo[] };
 
-const zero = (): Valores => ({ celog30: 0, celog39: 0, dirmab30: 0, dirmab39: 0 });
+const zero = (): Valores => ({ celog30: 0, celog39: 0, dirmab30: 0, dirmab39: 0, comb: 0, sup: 0, mnt: 0, out: 0 });
+const CAMPO_COMPONENTE: Record<Componente, 'comb' | 'sup' | 'mnt' | 'out'> = {
+  combustivel: 'comb', suprimento: 'sup', manutencao: 'mnt', misto: 'out', sem: 'out',
+};
 export const totalValores = (v: Valores | undefined) => (v ? v.celog30 + v.celog39 + v.dirmab30 + v.dirmab39 : 0);
 
 export function origemPedido(descricao: string): string {
@@ -162,6 +177,30 @@ export function descentralizacoesDoRelatorio(linhas: LinhaComae[], anos: Set<num
   return out;
 }
 
+const UGR_DO_RECEBEDOR = Object.fromEntries(Object.entries(RECEBEDORES).map(([ugr, r]) => [r, ugr])) as Record<'CELOG' | 'DIRMAB', string>;
+
+/**
+ * Componente do CLHV (combustível, suprimento, manutenção) de cada item, pela nota da DIREF ao CELOG que
+ * levou o crédito (ver componenteClhv). `relatorio`: linhas do CREDITO_COMAE com UGR CELOG/DIRMAB, de
+ * todos os anos (as duas pernas das notas de chegada).
+ */
+export function aplicarComponentes(
+  itens: ItemComparativo[], relatorio: LinhaComae[], piPorNome: Map<string, string> = new Map(),
+): ItemComparativo[] {
+  const chegadas = chegadasDoRelatorio(relatorio, Object.keys(RECEBEDORES),
+    l => nomeCanonico(nomeOperacao(l.pi_cod, l.acao_cod, l.pi_nome)));
+  const cls = classificarPassagens(itens.map((it) => {
+    const chave = nomeCanonico(it.op);
+    return {
+      ano: it.ano, chave, pi: it.pi || piPorNome.get(chave) || '', ugr: UGR_DO_RECEBEDOR[it.recebedor],
+      nd: it.nd, valor: it.valor, descricao: it.descricao,
+    };
+  }), chegadas);
+  return itens.map((it, i) => ({
+    ...it, componente: cls[i].componente, chegadaNc: cls[i].chegada?.nc ?? null, chegadaNd: cls[i].chegada?.nd ?? null,
+  }));
+}
+
 /**
  * Junta os itens por operação e ano. A mesma operação muda de PI a cada ano (OCS8… em 2025,
  * OCS9… em 2026), então a junção é pelo nome. `piPorNome` (nome canônico → PI) completa o PI dos
@@ -187,10 +226,13 @@ export function calcularComparativo(itens: ItemComparativo[], piPorNome: Map<str
     const v = (linha.porAno[it.ano] ??= zero());
     const campo = `${it.recebedor === 'CELOG' ? 'celog' : 'dirmab'}${it.nd === '339030' ? '30' : '39'}` as keyof Valores;
     v[campo] = Math.round((v[campo] + it.valor) * 100) / 100;
+    const comp = CAMPO_COMPONENTE[it.componente ?? 'sem'];
+    v[comp] = Math.round((v[comp] + it.valor) * 100) / 100;
 
     linha.ncs.push({
       ano: it.ano, data: it.data, nc: it.nc, nd: it.nd, recebedor: it.recebedor, valor: Math.round(it.valor * 100) / 100,
       descricao: it.descricao, pedido: origemPedido(it.descricao),
+      componente: it.componente ?? 'sem', chegadaNc: it.chegadaNc ?? null, chegadaNd: it.chegadaNd ?? null,
     });
     map.set(chave, linha);
   }

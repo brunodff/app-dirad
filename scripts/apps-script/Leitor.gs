@@ -260,11 +260,100 @@ const OPERACOES_POR_DESCRICAO = [
 // Vale também para a EXECUÇÃO: a descrição do empenho quase nunca cita a operação, e sem esta
 // regra o empenho ficaria em "DESTAQUES" enquanto o crédito fica em "SEMANA DA PATRIA".
 const PI_DESTAQUES = 'D0000010000';
-// O PI DESTAQUES é genérico: o relatório de empenhos o traz de TODAS as ações e unidades da FAB.
-// Para o COMAE só valem a ação 2000 (Semana da Pátria) e as ações que o filtro do relatório já pegava.
-const ACOES_DESTAQUES_COMAE = ['2000', '20X7', '219C', '4269'];
+// O PI DESTAQUES é genérico: guarda o crédito de vários eventos e de várias unidades da FAB.
+// Nas ações de operação (20X7, 219C, 4269) ele continua sendo a operação "DESTAQUES". Nas demais
+// ações, cada nota recebe o evento pela descrição (ou pela nota que ela cita) e só fica a nota do
+// COMAE (ver classificarDestaques_). A execução dessas ações é dividida entre os eventos na
+// proporção do crédito de 2026 da mesma UGR, ND e ação (ver lerEmpenhos_).
+const ACOES_OPERACAO_DESTAQUES = ['20X7', '219C', '4269'];
+const EVENTOS_DESTAQUES = [
+  { nome: 'SEMANA DA PATRIA', re: /SEMANA DA PATRIA/ },
+  { nome: 'CALHA NORTE',      re: /CALH[AO] NORTE/ },          // "CALHO NORTE" aparece em notas reais
+  { nome: 'APOIO MS NA TIY',  re: /\bTIY\b|MINISTERIO DA SAUDE/ },
+  { nome: 'OPERACAO ATLAS',   re: /\bOP(ERACAO|\.)? ATLAS\b/ }
+];
+function ehDestaqueEvento_(piCod, acaoCod) {
+  return String(piCod || '').trim() === PI_DESTAQUES &&
+         ACOES_OPERACAO_DESTAQUES.indexOf(String(acaoCod || '').trim()) === -1;
+}
+function eventoDaDescricao_(descricao) {
+  const dsN = normalizar_(descricao);
+  for (let i = 0; i < EVENTOS_DESTAQUES.length; i++) {
+    if (EVENTOS_DESTAQUES[i].re.test(dsN)) return EVENTOS_DESTAQUES[i].nome;
+  }
+  return '';
+}
+function ncsCitadas_(descricao) {
+  return (String(descricao || '').toUpperCase().match(/\d{4}NC\d{6}/g) || []);
+}
+
+// Notas do PI DESTAQUES fora das ações de operação: dá o evento a cada uma e tira as que não são do
+// COMAE. Ordem: (1) evento pela descrição; (2) a nota citada por uma nota com evento herda o evento, e
+// a nota que cita uma nota com evento também ("ANUL P/ ... CALHA NORTE 2026NC001454/2026NC007306");
+// (3) a nota sem evento (ex.: anulação de saldo residual) vai para o evento com mais crédito na mesma
+// UGR, ND, ação e ano. Fica a nota com evento, com UGR do COMAE ou com pedido /COMAE/; a sem evento
+// vira "DESTAQUES".
+function classificarDestaques_(registros) {
+  const evento = {};
+  const alvo = registros.filter(function (r) { return ehDestaqueEvento_(r.piCod, r.acaoCod); });
+  alvo.forEach(function (r) {
+    if (!ncValida_(r.nc) || evento[r.nc]) return;
+    const ev = eventoDaDescricao_(r.descricao);
+    if (ev) evento[r.nc] = ev;
+  });
+  for (let volta = 0, mudou = true; mudou && volta < 6; volta++) {
+    mudou = false;
+    alvo.forEach(function (r) {
+      const refs = ncsCitadas_(r.descricao);
+      if (evento[r.nc]) {
+        refs.forEach(function (ref) { if (!evento[ref]) { evento[ref] = evento[r.nc]; mudou = true; } });
+      } else if (ncValida_(r.nc)) {
+        for (let i = 0; i < refs.length; i++) {
+          if (evento[refs[i]]) { evento[r.nc] = evento[refs[i]]; mudou = true; break; }
+        }
+      }
+    });
+  }
+  const chave = function (r) { return r.ugRespCod + '|' + r.ndCod + '|' + r.acaoCod + '|' + extrairAno_(r.data); };
+  const porChave = {};
+  alvo.forEach(function (r) {
+    const ev = evento[r.nc];
+    if (!ev) return;
+    const k = chave(r);
+    porChave[k] = porChave[k] || {};
+    porChave[k][ev] = (porChave[k][ev] || 0) + r.sinal;
+  });
+  const out = [];
+  registros.forEach(function (r) {
+    if (!ehDestaqueEvento_(r.piCod, r.acaoCod)) { out.push(r); return; }
+    let ev = evento[r.nc] || '';
+    if (!ev && porChave[chave(r)]) {
+      let maior = -1;
+      Object.keys(porChave[chave(r)]).forEach(function (e) {
+        const v = Math.abs(porChave[chave(r)][e]);
+        if (v > maior) { maior = v; ev = e; }
+      });
+    }
+    if (!ev && r.ugRespCod !== UG_COMAE && !RE_COMAE.test(r.descricao)) return;   // não é do COMAE
+    r.operacao = ev || 'DESTAQUES';
+    out.push(r);
+  });
+  return out;
+}
+
+// Crédito de 2026 do PI DESTAQUES fora das ações de operação, por UGR|ND|ação e evento.
+function creditoDestaquesPorEvento_(registros) {
+  const m = {};
+  registros.forEach(function (r) {
+    if (!ehDestaqueEvento_(r.piCod, r.acaoCod) || extrairAno_(r.data) !== '2026') return;
+    const k = r.ugRespCod + '|' + r.ndCod + '|' + r.acaoCod;
+    m[k] = m[k] || {};
+    m[k][r.operacao] = (m[k][r.operacao] || 0) + r.sinal;
+  });
+  return m;
+}
+
 function operacaoEfetiva_(operacao, descricao, piCod, acaoCod) {
-  if (String(piCod || '').trim() === PI_DESTAQUES && String(acaoCod || '').trim() === '2000') return 'SEMANA DA PATRIA';
   const opN = normalizar_(operacao);
   const dsN = normalizar_(descricao);
   for (let i = 0; i < OPERACOES_POR_DESCRICAO.length; i++) {
@@ -433,7 +522,28 @@ function aplicarOverridesSubOp_(registros, overrides) {
 }
 
 // ═══ SINCRONIZAÇÃO ══════════════════════════════════════════════════════
+// Duas sincronizações ao mesmo tempo (botão + gatilho de 5 min do app.gs) dividem a cota e uma delas
+// estoura os 6 minutos do Apps Script. A marca SINC_EM_ANDAMENTO barra a segunda; vale por 7 minutos,
+// para não travar se uma execução for interrompida pelo limite de tempo (o finally não roda nesse caso).
+const SINC_EM_ANDAMENTO = 'SINC_EM_ANDAMENTO';
 function sincronizarTudo() {
+  const props = PropertiesService.getScriptProperties();
+  const desde = Number(props.getProperty(SINC_EM_ANDAMENTO) || 0);
+  if (Date.now() - desde < 7 * 60000) {
+    const msg = 'Já há uma sincronização em andamento (desde ' +
+      Utilities.formatDate(new Date(desde), 'America/Manaus', 'HH:mm') + '). Aguarde ela terminar.';
+    registrarStatus_('⏳ ' + msg, false);
+    throw new Error(msg);
+  }
+  props.setProperty(SINC_EM_ANDAMENTO, String(Date.now()));
+  try {
+    sincronizarTudoSemTrava_();
+  } finally {
+    props.deleteProperty(SINC_EM_ANDAMENTO);
+  }
+}
+
+function sincronizarTudoSemTrava_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   try {
     verificarSheetsApi_();
@@ -452,13 +562,8 @@ function sincronizarTudo() {
     SpreadsheetApp.flush();
 
     const base = lerBaseNC_(ABA_ORIGEM);
-    // UGR + ND + ação com crédito de 2026 no PI DESTAQUES: só a execução delas entra (ver lerEmpenhos_)
-    const destaquesComCredito = {};
-    base.registros.forEach(function (r) {
-      if (r.piCod !== PI_DESTAQUES || extrairAno_(r.data) !== '2026') return;
-      const k = r.ugRespCod + '|' + r.ndCod + '|' + r.acaoCod;
-      destaquesComCredito[k] = (destaquesComCredito[k] || 0) + r.sinal;
-    });
+    // Crédito de 2026 do PI DESTAQUES por UGR|ND|ação e evento: divide a execução (ver lerEmpenhos_)
+    const creditoDestaques = creditoDestaquesPorEvento_(base.registros);
 
     // RECEBIDO — regras alinhadas ao Power BI validado:
     //  (1) POSITIVOS (ehRecebidoPositivo_): GOTA = todo positivo no COMAE (2025 e 2026);
@@ -616,7 +721,7 @@ function sincronizarTudo() {
       throw new Error('Nenhuma NC classificável na base. Verifique o layout (Diagnosticar base).');
     }
 
-    const emp = lerEmpenhos_(destaquesComCredito).registros;
+    const emp = lerEmpenhos_(creditoDestaques).registros;
     const empComae = emp.filter(function (d) { return d.ugRespCod === UG_COMAE; });
     const empUnid  = emp.filter(function (d) { return d.ugRespCod !== UG_COMAE; });
 
@@ -965,7 +1070,7 @@ function lerBaseNC_(nomeAba) {
     });
   });
 
-  return { registros: out, auditoria: aud, inicio: inicio };
+  return { registros: classificarDestaques_(out), auditoria: aud, inicio: inicio };
 }
 
 // ═══ CONSTRUTOR DAS ABAS DE CRÉDITO (com sub-blocos opcionais) ══════════
@@ -1453,7 +1558,7 @@ function detectarInicioEmpenhos_(sheet) {
   return 81;
 }
 
-function lerEmpenhos_(destaquesComCredito) {
+function lerEmpenhos_(creditoDestaques) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const s = ss.getSheetByName(ABA_DADOS_EMP);
   if (!s) throw new Error('Dados do e-mail "' + ASSUNTO_EMPENHOS + '" ainda não importados.');
@@ -1503,12 +1608,19 @@ function lerEmpenhos_(destaquesComCredito) {
     if (vNdD !== '') ndDesc = vNdD;
     if (vDesc !== '') descAtual = vDesc;
 
-    // PI DESTAQUES de outras ações = execução de outras unidades (ex.: IAE na 219W): fica de fora.
-    if (piCod === PI_DESTAQUES && ACOES_DESTAQUES_COMAE.indexOf(acaoCod) === -1) return;
-    // Na ação 2000 (Semana da Pátria), só onde houve crédito desse PI em 2026 (mesma UGR, ND e ação). Nas
-    // outras unidades é execução de anos anteriores ou de outros órgãos, sem crédito na base.
-    if (piCod === PI_DESTAQUES && acaoCod === '2000' && destaquesComCredito &&
-        !(Math.abs(destaquesComCredito[ugRespCod + '|' + ndCod + '|' + acaoCod] || 0) > 0.005)) return;
+    // PI DESTAQUES fora das ações de operação: a execução só entra onde houve crédito do COMAE em 2026
+    // (mesma UGR, ND e ação) e é dividida entre os eventos na proporção desse crédito. Sem crédito é
+    // execução de outras unidades ou de outros órgãos (ex.: IAE na 219W) e fica de fora.
+    let partes = null;
+    if (ehDestaqueEvento_(piCod, acaoCod)) {
+      const cred = creditoDestaques && creditoDestaques[ugRespCod + '|' + ndCod + '|' + acaoCod];
+      if (!cred) return;
+      let soma = 0;
+      Object.keys(cred).forEach(function (ev) { if (cred[ev] > 0) soma += cred[ev]; });
+      if (!(soma > 0.005)) return;
+      partes = Object.keys(cred).filter(function (ev) { return cred[ev] > 0; })
+        .map(function (ev) { return { op: ev, fator: cred[ev] / soma }; });
+    }
     const disp = parseValor_(cel(l, M.disp));
     const aLiq = parseValor_(cel(l, M.aLiquidar));
     const emLiq = parseValor_(cel(l, M.emLiq));
@@ -1519,19 +1631,22 @@ function lerEmpenhos_(destaquesComCredito) {
     // descarta UG "sem informação": código -9 ou nome SEM INFORMACAO
     if (ehSemInfo_(ugRespCod, ugRespNome) || ehSemInfo_(ugExecCod, ugExecNome)) return;
 
-    dados.push({
-      acaoCod: acaoCod, acaoNome: acaoNome,
-      operacao: operacaoEfetiva_(piNome || '(SEM OPERAÇÃO)', descAtual, piCod, acaoCod),
-      piCod: piCod,
-      ugExecCod: ugExecCod, ugExecNome: ugExecNome,
-      ugRespCod: ugRespCod, ugRespNome: ugRespNome,
-      ugExec: (ugExecCod ? ugExecCod + ' — ' : '') + ugExecNome,
-      ugResp: (ugRespCod ? ugRespCod + ' — ' : '') + ugRespNome,
-      ndCod: ndCod || '—', ndDesc: ndDesc,
-      descricao: descAtual,
-      subop: subOpDe_(piNome || '', descAtual),
-      disp: disp, aLiq: aLiq, emLiq: emLiq, liqP: liqP, pgs: pgs,
-      total: disp + aLiq + emLiq + liqP + pgs
+    (partes || [{ op: null, fator: 1 }]).forEach(function (p) {
+      const f = p.fator;
+      dados.push({
+        acaoCod: acaoCod, acaoNome: acaoNome,
+        operacao: p.op || operacaoEfetiva_(piNome || '(SEM OPERAÇÃO)', descAtual, piCod, acaoCod),
+        piCod: piCod,
+        ugExecCod: ugExecCod, ugExecNome: ugExecNome,
+        ugRespCod: ugRespCod, ugRespNome: ugRespNome,
+        ugExec: (ugExecCod ? ugExecCod + ' — ' : '') + ugExecNome,
+        ugResp: (ugRespCod ? ugRespCod + ' — ' : '') + ugRespNome,
+        ndCod: ndCod || '—', ndDesc: ndDesc,
+        descricao: descAtual,
+        subop: subOpDe_(piNome || '', descAtual),
+        disp: disp * f, aLiq: aLiq * f, emLiq: emLiq * f, liqP: liqP * f, pgs: pgs * f,
+        total: (disp + aLiq + emLiq + liqP + pgs) * f
+      });
     });
   });
 

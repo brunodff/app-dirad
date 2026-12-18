@@ -59,6 +59,11 @@ function verificarEEnviar() {
   let falha = null;
   try {
     const props = PropertiesService.getScriptProperties();
+    // Sincronização manual (botão) em andamento: não roda outra junto (ver SINC_EM_ANDAMENTO no Leitor.gs)
+    if (Date.now() - Number(props.getProperty('SINC_EM_ANDAMENTO') || 0) < 7 * 60000) {
+      Logger.log('[COMAE] Sincronização em andamento — pulando.');
+      return;
+    }
 
     if (impressaoDigitalFonte_() === props.getProperty('FONTE_HASH')) {
       // Nada mudou no relatório: só o reenvio de 1x/hora, sem ler BD nem CREDITO_COMAE à toa

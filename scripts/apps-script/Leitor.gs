@@ -353,7 +353,12 @@ function creditoDestaquesPorEvento_(registros) {
   return m;
 }
 
+// A ação 20YJ (vigilância em saúde, do Ministério da Saúde) só chega à FAB pelo TED 56/2024 da Operação
+// Gota. O crédito remanejado para compra com câmbio sai do PI da Gota para o PI 00000CAMBIO na mesma ação
+// (ex.: NC 2026NC007855, R$ 2.849.133,51 na DIRAD) e continua sendo da Gota.
+const ACAO_GOTA = '20YJ';
 function operacaoEfetiva_(operacao, descricao, piCod, acaoCod) {
+  if (String(acaoCod || '').trim() === ACAO_GOTA) return 'OPERACAO GOTA';
   const opN = normalizar_(operacao);
   const dsN = normalizar_(descricao);
   for (let i = 0; i < OPERACOES_POR_DESCRICAO.length; i++) {

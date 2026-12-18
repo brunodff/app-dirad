@@ -129,6 +129,8 @@ const EVENTOS_DESTAQUES: [string, RegExp][] = [
   ['OPERACAO ATLAS', /\bOP(ERACAO|\.)? ATLAS\b/],
 ];
 export function nomeOperacao(piCod: string, acaoCod: string, piNome: string, descricao = ''): string {
+  // Ação 20YJ: só o TED da Operação Gota, inclusive a parte remanejada para o PI 00000CAMBIO
+  if (acaoCod === '20YJ') return 'OPERACAO GOTA';
   if (piCod !== 'D0000010000' || ACOES_OPERACAO_DESTAQUES.includes(acaoCod)) return piNome;
   const d = normDesc(descricao);
   return EVENTOS_DESTAQUES.find(([, re]) => re.test(d))?.[0] ?? 'DESTAQUES';

@@ -87,8 +87,10 @@ function verificarEEnviar() {
       }
     }
 
-    pushParaComaeGerencial();     // envia se a BD mudou
+    // Primeiro o relatório bruto: o app unifica os nomes de um mesmo PI a partir dele
+    // (view operacao_canonica) na hora de gravar a BD. Na ordem inversa, usava o lote anterior.
     pushCreditoComae();           // envia se a aba mudou
+    pushParaComaeGerencial();     // envia se a BD mudou
   } finally {
     trava.releaseLock();
   }

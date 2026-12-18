@@ -22,6 +22,8 @@ export interface MovimentoCredito {
   pedido: string;
   acaoCod?: string;
   acaoNome?: string;
+  /** Código do PI (coluna PI_COD da planilha, desde 18/12/2026). */
+  piCod?: string;
 }
 
 export type TipoMovimento =
@@ -60,6 +62,8 @@ export interface EmpenhoRow {
   total: number;
   acaoCod?: string;
   acaoNome?: string;
+  /** Código do PI (coluna PI_COD da planilha, desde 18/12/2026). */
+  piCod?: string;
 }
 
 /** Exceção por NC (configurável pelo ADEZ, ex.: COMAEX / HEMATITA) */

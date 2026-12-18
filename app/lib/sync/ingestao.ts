@@ -42,7 +42,14 @@ function parseLinhaCreditoRecord(row: Record<string, unknown>): MovimentoCredito
     pedido:        String(row['PEDIDO']        ?? '').trim(),
     acaoCod:       String(row['ACAO_COD']      ?? '').trim(),
     acaoNome:      String(row['ACAO_NOME']     ?? '').trim(),
+    piCod:         piCodDe(row['PI_COD']),
   };
+}
+
+/** Código do PI da planilha; "-8"/"-9" (sem informação) e vazio viram undefined. */
+function piCodDe(v: unknown): string | undefined {
+  const s = String(v ?? '').trim().replace(/^'/, '');
+  return s && !/^-[89]$/.test(s) ? s : undefined;
 }
 
 /** Converte uma linha da BD_EMPENHOS. */
@@ -72,6 +79,7 @@ function parseLinhEmpenhosRecord(row: Record<string, unknown>): EmpenhoRow | nul
     total:        parseValor(row['TOTAL']),
     acaoCod:      String(row['ACAO_COD']     ?? '').trim(),
     acaoNome:     String(row['ACAO_NOME']    ?? '').trim(),
+    piCod:        piCodDe(row['PI_COD']),
   };
 }
 
@@ -134,6 +142,19 @@ async function carregarNomesPrincipais(db: ReturnType<typeof supabaseAdmin>, err
   return mapa;
 }
 
+/**
+ * "PI|nome alternativo" → nome principal do PI (view operacao_canonica_pi). Com o código do PI na
+ * linha, a troca é exata: não depende de o nome alternativo ser único entre os PIs.
+ */
+async function carregarNomesPorPi(db: ReturnType<typeof supabaseAdmin>, erros: string[]): Promise<Map<string, string>> {
+  const { data, error } = await db.from('operacao_canonica_pi').select('pi_cod, nome, canonico');
+  if (error) {
+    erros.push('Nomes principais por PI: ' + error.message);
+    return new Map();
+  }
+  return new Map((data ?? []).map(r => [`${r.pi_cod}|${r.nome}`, String(r.canonico)]));
+}
+
 export async function ingerir(
   payload: SyncPayload,
   config: ConfigEngine = {},
@@ -169,8 +190,11 @@ export async function ingerir(
     // Um PI às vezes chega com dois nomes (ex.: "...AGATA ORIENTAL 2026" e "...2026 - COEX"); sem
     // unificar, o crédito fica numa operação e a execução na outra. A view vem do relatório
     // CREDITO_COMAE, que traz o código do PI.
+    // Com o código do PI na linha (coluna PI_COD), vale o par PI + nome; sem ele, só o nome.
     const nomePrincipal = await carregarNomesPrincipais(db, erros);
-    const principal = (op: string) => nomePrincipal.get(op) ?? op;
+    const nomePorPi = await carregarNomesPorPi(db, erros);
+    const principal = (op: string, piCod?: string) =>
+      (piCod ? nomePorPi.get(`${piCod}|${op}`) : undefined) ?? nomePrincipal.get(op) ?? op;
 
     // ── Parse de crédito ─────────────────────────────────────────────────────
     const registrosBrutos: MovimentoCredito[] = [];
@@ -179,7 +203,7 @@ export async function ingerir(
     for (const row of payload.credito) {
       try {
         const r = parseLinhaCreditoRecord(row);
-        if (r) registrosBrutos.push({ ...r, operacao: principal(r.operacao) });
+        if (r) registrosBrutos.push({ ...r, operacao: principal(r.operacao, r.piCod) });
         else if (parseValor(row['VALOR']) !== 0) {
           descartadosCredito.push({
             nc: row['NC'], operacao: row['OPERACAO'], valor: row['VALOR'], nd: row['ND_COD'],
@@ -254,6 +278,7 @@ export async function ingerir(
       atualizado_em:   new Date().toISOString(),
       acao_cod:        m.acaoCod ?? null,
       acao_nome:       m.acaoNome ?? null,
+      pi_cod:          m.piCod ?? null,
     }));
 
     // Upsert em lotes de 500 para evitar payload excessivo (com novas tentativas: o banco às
@@ -294,7 +319,7 @@ export async function ingerir(
     for (const row of payload.empenhos) {
       try {
         const e = parseLinhEmpenhosRecord(row);
-        if (e) empRows.push({ ...e, operacao: principal(e.operacao) });
+        if (e) empRows.push({ ...e, operacao: principal(e.operacao, e.piCod) });
       } catch (ex) {
         erros.push('Parse empenhos: ' + String(ex));
       }
@@ -337,6 +362,7 @@ export async function ingerir(
         sync_id:       syncId,
         acao_cod:      e.acaoCod ?? null,
         acao_nome:     e.acaoNome ?? null,
+        pi_cod:        e.piCod ?? null,
       }));
 
       for (let i = 0; i < empDbRows.length; i += BATCH) {

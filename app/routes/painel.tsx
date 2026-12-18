@@ -1280,14 +1280,14 @@ export async function loader({ request }: LoaderFunctionArgs) {
       const [{ data: outrosAnos }, { data: pisPainel }, { data: chegadas }] = await Promise.all([
         fetchAll<LinhaComae>(() => db.from('credito_comae').select(cols).eq('lote', lote).not('ano', 'in', anosLista).order('id')),
         // só para mostrar o PI das operações que vêm do painel
-        fetchAll<{ pi_cod: string; pi_nome: string; acao_cod: string }>(() => db.from('credito_comae')
-          .select('pi_cod, pi_nome, acao_cod').eq('lote', lote).eq('ug_resp_cod', '120115').in('ano', [...anosPainel]).order('id')),
+        fetchAll<{ pi_cod: string; pi_nome: string; acao_cod: string; descricao: string }>(() => db.from('credito_comae')
+          .select('pi_cod, pi_nome, acao_cod, descricao').eq('lote', lote).eq('ug_resp_cod', '120115').in('ano', [...anosPainel]).order('id')),
         // notas da DIREF ao CELOG/DIRMAB (todos os anos): dizem o componente do CLHV de cada passagem
         fetchAll<LinhaComae>(() => db.from('credito_comae').select(cols).eq('lote', lote)
           .in('ug_resp_cod', Object.keys(RECEBEDORES)).not('nc', 'is', null).order('id')),
       ]);
       for (const p of [...pisPainel, ...outrosAnos]) {
-        if (p.pi_cod && p.pi_cod !== '-8') piPorNome.set(nomeCanonico(nomeOperacao(p.pi_cod, p.acao_cod, p.pi_nome)), p.pi_cod);
+        if (p.pi_cod && p.pi_cod !== '-8') piPorNome.set(nomeCanonico(nomeOperacao(p.pi_cod, p.acao_cod, p.pi_nome, p.descricao)), p.pi_cod);
       }
       const anosRelatorio = new Set(outrosAnos.map(l => Number(l.ano)).filter(Boolean));
       itens.push(...descentralizacoesDoRelatorio(outrosAnos.map(l => ({ ...l, valor: Number(l.valor) })), anosRelatorio));

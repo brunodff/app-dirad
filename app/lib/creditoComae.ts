@@ -116,10 +116,22 @@ export function origemPedido(descricao: string): string {
   return org ? org.toUpperCase() : 'sem pedido';
 }
 
-/** O PI "Destaques" na ação 2000 é o crédito da Semana da Pátria (como no resto do app). */
-export function nomeOperacao(piCod: string, acaoCod: string, piNome: string): string {
-  if (piCod === 'D0000010000' && acaoCod === '2000') return 'SEMANA DA PATRIA';
-  return piNome;
+/**
+ * O PI "Destaques" (D0000010000) é genérico. Nas ações de operação (20X7, 219C, 4269) continua com o
+ * nome do PI; nas demais, o evento vem da descrição da nota, como no Leitor.gs da planilha (Semana da
+ * Pátria e Calha Norte dividem a ação 2000). Sem evento reconhecido, "DESTAQUES".
+ */
+const ACOES_OPERACAO_DESTAQUES = ['20X7', '219C', '4269'];
+const EVENTOS_DESTAQUES: [string, RegExp][] = [
+  ['SEMANA DA PATRIA', /SEMANA DA PATRIA/],
+  ['CALHA NORTE', /CALH[AO] NORTE/],
+  ['APOIO MS NA TIY', /\bTIY\b|MINISTERIO DA SAUDE/],
+  ['OPERACAO ATLAS', /\bOP(ERACAO|\.)? ATLAS\b/],
+];
+export function nomeOperacao(piCod: string, acaoCod: string, piNome: string, descricao = ''): string {
+  if (piCod !== 'D0000010000' || ACOES_OPERACAO_DESTAQUES.includes(acaoCod)) return piNome;
+  const d = normDesc(descricao);
+  return EVENTOS_DESTAQUES.find(([, re]) => re.test(d))?.[0] ?? 'DESTAQUES';
 }
 
 /** "OP CATRIMANI II" (2025) e "OP CATRIMANI II" (2026) → "CATRIMANI II": sem prefixo, ano e acento. */
@@ -169,7 +181,7 @@ export function descentralizacoesDoRelatorio(linhas: LinhaComae[], anos: Set<num
       const devol = x.valor < 0 && comaeRecebe && !d.includes('ANULACAO PARA DESCENTRALIZACAO');
       if (!desc && !devol) continue;
       out.push({
-        ano: x.ano!, op: nomeOperacao(x.pi_cod, x.acao_cod, x.pi_nome), pi: x.pi_cod, nc: x.nc, data: x.data,
+        ano: x.ano!, op: nomeOperacao(x.pi_cod, x.acao_cod, x.pi_nome, x.descricao), pi: x.pi_cod, nc: x.nc, data: x.data,
         nd: x.nd_cod, recebedor, valor: x.valor, descricao: x.descricao,
       });
     }
@@ -188,7 +200,7 @@ export function aplicarComponentes(
   itens: ItemComparativo[], relatorio: LinhaComae[], piPorNome: Map<string, string> = new Map(),
 ): ItemComparativo[] {
   const chegadas = chegadasDoRelatorio(relatorio, Object.keys(RECEBEDORES),
-    l => nomeCanonico(nomeOperacao(l.pi_cod, l.acao_cod, l.pi_nome)));
+    l => nomeCanonico(nomeOperacao(l.pi_cod, l.acao_cod, l.pi_nome, l.descricao)));
   const cls = classificarPassagens(itens.map((it) => {
     const chave = nomeCanonico(it.op);
     return {

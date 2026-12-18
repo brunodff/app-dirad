@@ -452,6 +452,13 @@ function sincronizarTudo() {
     SpreadsheetApp.flush();
 
     const base = lerBaseNC_(ABA_ORIGEM);
+    // UGR + ND + ação com crédito de 2026 no PI DESTAQUES: só a execução delas entra (ver lerEmpenhos_)
+    const destaquesComCredito = {};
+    base.registros.forEach(function (r) {
+      if (r.piCod !== PI_DESTAQUES || extrairAno_(r.data) !== '2026') return;
+      const k = r.ugRespCod + '|' + r.ndCod + '|' + r.acaoCod;
+      destaquesComCredito[k] = (destaquesComCredito[k] || 0) + r.sinal;
+    });
 
     // RECEBIDO — regras alinhadas ao Power BI validado:
     //  (1) POSITIVOS (ehRecebidoPositivo_): GOTA = todo positivo no COMAE (2025 e 2026);
@@ -609,7 +616,7 @@ function sincronizarTudo() {
       throw new Error('Nenhuma NC classificável na base. Verifique o layout (Diagnosticar base).');
     }
 
-    const emp = lerEmpenhos_().registros;
+    const emp = lerEmpenhos_(destaquesComCredito).registros;
     const empComae = emp.filter(function (d) { return d.ugRespCod === UG_COMAE; });
     const empUnid  = emp.filter(function (d) { return d.ugRespCod !== UG_COMAE; });
 
@@ -1446,7 +1453,7 @@ function detectarInicioEmpenhos_(sheet) {
   return 81;
 }
 
-function lerEmpenhos_() {
+function lerEmpenhos_(destaquesComCredito) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const s = ss.getSheetByName(ABA_DADOS_EMP);
   if (!s) throw new Error('Dados do e-mail "' + ASSUNTO_EMPENHOS + '" ainda não importados.');
@@ -1498,6 +1505,10 @@ function lerEmpenhos_() {
 
     // PI DESTAQUES de outras ações = execução de outras unidades (ex.: IAE na 219W): fica de fora.
     if (piCod === PI_DESTAQUES && ACOES_DESTAQUES_COMAE.indexOf(acaoCod) === -1) return;
+    // Na ação 2000 (Semana da Pátria), só onde houve crédito desse PI em 2026 (mesma UGR, ND e ação). Nas
+    // outras unidades é execução de anos anteriores ou de outros órgãos, sem crédito na base.
+    if (piCod === PI_DESTAQUES && acaoCod === '2000' && destaquesComCredito &&
+        !(Math.abs(destaquesComCredito[ugRespCod + '|' + ndCod + '|' + acaoCod] || 0) > 0.005)) return;
     const disp = parseValor_(cel(l, M.disp));
     const aLiq = parseValor_(cel(l, M.aLiquidar));
     const emLiq = parseValor_(cel(l, M.emLiq));

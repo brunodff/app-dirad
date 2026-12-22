@@ -5,8 +5,9 @@
  * O relatório vem agrupado: célula em branco = mesmo valor da linha de cima (colunas A–Q).
  */
 
-import { parseData, parseValor, normalizaNd, normalizaUg } from './engine/normalizar';
-import { chegadasDoRelatorio, classificarPassagens, componenteDe, pistaDaDescricao, type Componente } from './componenteClhv';
+// Com a extensão .ts, para os testes do Node lerem este arquivo direto (npm test).
+import { parseData, parseValor, normalizaNd, normalizaUg } from './engine/normalizar.ts';
+import { chegadasDoRelatorio, classificarPassagens, componenteDe, pistaDaDescricao, type Componente } from './componenteClhv.ts';
 
 // ── Leitura da aba ────────────────────────────────────────────────────────────
 
@@ -133,7 +134,18 @@ const EVENTOS_DESTAQUES: [string, RegExp][] = [
   ['CALHA NORTE', /CALH[AO] NORTE/],
   ['APOIO MS NA TIY', /\bTIY\b|MINISTERIO DA SAUDE/],
   ['OPERACAO ATLAS', /\bOP(ERACAO|\.)? ATLAS\b/],
+  // 2025: apoio aéreo à diligência externa da Comissão de Serviços de Infraestrutura do Senado (pedido 12196/EMAER)
+  ['APOIO A COMISSAO DE INFRAESTRUTURA DO SENADO', /COMISSAO DE (SERVICOS|SVC)/],
 ];
+/**
+ * PIs com nome que não diz a missão ("ESTADO DE SAO PAULO.", "ADMINISTRACAO DA UNIDADE"…): o nome da
+ * missão do COMAE naquele ano, tirado das notas.
+ */
+const MISSAO_DO_PI: Record<string, Record<number, string>> = {
+  SP0000HSOU0: { 2025: 'APOIO A DEFESA CIVIL DE SAO PAULO' },      // ressarcimento à Defesa Civil de SP, mar/2025
+  '000501D2025': { 2025: 'OPERACAO AOE - APOIO A AEB' },          // apoio à Agência Espacial Brasileira, jul/2025
+  TA000045SDR: { 2025: 'APOIO AEREO AO MIDR' },                     // plano de trabalho com o Ministério da Integração, ago/2025
+};
 /** Nome do PI da Operação BRICS em 2025: o crédito dela no PI genérico "OPERACOES" junta-se a ele. */
 const NOME_BRICS_2025 = 'LIDERES DO BRICS 2025 REF 2025NC001210';
 
@@ -147,13 +159,22 @@ export function nomeOperacao(piCod: string, acaoCod: string, piNome: string, des
   }
   // PI AM0000HSOU0 ("ESTADO DO AMAZONAS."): em 2025 foi a Op Amanaci (estiagem); em 2026, o MAFFS.
   if (piCod === 'AM0000HSOU0' && ano === 2025) return 'OP AMANACI';
+  const missao = ano !== null ? MISSAO_DO_PI[piCod]?.[ano] : undefined;
+  if (missao) return missao;
   if (piCod !== 'D0000010000' || ACOES_OPERACAO_DESTAQUES.includes(acaoCod)) return piNome;
   const d = normDesc(descricao);
   return EVENTOS_DESTAQUES.find(([, re]) => re.test(d))?.[0] ?? 'DESTAQUES';
 }
 
-/** Mesma operação com outro nome em outro ano, conforme o COMAE: a Ágata Amazônia de 2025 é a Ocidental de 2026. */
-const MESMA_OPERACAO: Record<string, string> = { 'AGATA AMAZONIA': 'AGATA AMAZONIA OCIDENTAL' };
+/**
+ * Mesma operação com outro nome, numa linha só: a Ágata Amazônia de 2025 é a Ocidental de 2026 (conforme o
+ * COMAE); o Programa Calha Norte vem pelo PI D0000100000 e pelo evento CALHA NORTE do PI de destaques.
+ */
+const MESMA_OPERACAO: Record<string, string> = {
+  'AGATA AMAZONIA': 'AGATA AMAZONIA OCIDENTAL',
+  'PROGRAMA CALHA NORTE': 'CALHA NORTE',
+  'PROGRAMA CALHA NORTE.': 'CALHA NORTE',
+};
 
 /** "OP CATRIMANI II" (2025) e "OP CATRIMANI II" (2026) → "CATRIMANI II": sem prefixo, ano e acento. */
 export function nomeCanonico(nome: string): string {

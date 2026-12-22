@@ -362,7 +362,10 @@ export function ComparativoView({ dados }: { dados: ComparativoDados | null }) {
           <p>
             A mesma operação muda de PI a cada ano e é juntada pelo nome; a Ágata Amazônia de 2025 é a Ágata Amazônia Ocidental de
             2026. O PI genérico "OPERACOES" de 2025 é separado pela ação: 21I2 = apoio aos brasileiros deportados dos EUA; as demais,
-            Operação BRICS. O PI "ESTADO DO AMAZONAS." foi a Op Amanaci em 2025 e o MAFFS em 2026.
+            Operação BRICS. O PI "ESTADO DO AMAZONAS." foi a Op Amanaci em 2025 e o MAFFS em 2026. O Programa Calha Norte
+            vem em dois PIs e aparece numa linha só. PIs cujo nome não diz a missão levam o nome dela, tirado das notas
+            (2025: "ESTADO DE SAO PAULO." = apoio à Defesa Civil de SP; "ADMINISTRACAO DA UNIDADE" = Operação AOE, apoio à
+            AEB; "TAXA ADMINISTRATIVA DA SDR" = apoio aéreo ao MIDR; destaque do Senado = apoio à Comissão de Infraestrutura).
           </p>
           <p className="opacity-80">Fontes: Painel COMAE ({anoAtual}) e aba CREDITO_COMAE do Tesouro Gerencial ({anoAnt}). Clique numa operação para ver os documentos.</p>
         </section>

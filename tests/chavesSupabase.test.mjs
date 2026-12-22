@@ -3,7 +3,7 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { chavePublicaSupabase, chaveSecretaSupabase, tipoDaChave } from '../app/lib/env.server.ts';
+import { chaveBemFormada, chavePublicaSupabase, chaveSecretaSupabase, tipoDaChave } from '../app/lib/env.server.ts';
 
 const NOMES = ['SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_SECRET_KEY', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY'];
 
@@ -99,6 +99,56 @@ test('sem chave pública, devolve vazio (o login avisa que a configuração est�
 test('sem chave secreta, lança erro que diz o nome da variável', () => {
   ambiente({ SUPABASE_PUBLISHABLE_KEY: PUBLICA });
   assert.throws(() => chaveSecretaSupabase(), /SUPABASE_SECRET_KEY/);
+});
+
+// Valores colados errado, como acontece no painel: chave ainda mascarada, com texto junto ou partida em linhas.
+const MALFORMADAS = [
+  'sb_secret_chave\u2022\u2022\u2022\u2022\u2022',
+  'Secret keys sb_secret_chave_de_teste',
+  'sb_secret_chave\nde_teste',
+  'sb_secret_chave\tde_teste',
+];
+
+test('chave bem formada só tem caractere visível do ASCII', () => {
+  for (const boa of [PUBLICA, SECRETA, ANON, SERVICE]) assert.equal(chaveBemFormada(boa), true);
+  for (const ruim of [...MALFORMADAS, '']) assert.equal(chaveBemFormada(ruim), false);
+});
+
+test('espaço e quebra de linha nas pontas são aparados', () => {
+  ambiente({ SUPABASE_PUBLISHABLE_KEY: `  ${PUBLICA}\n`, SUPABASE_SECRET_KEY: `${SECRETA}\r\n` });
+  assert.equal(chavePublicaSupabase(), PUBLICA);
+  assert.equal(chaveSecretaSupabase(), SECRETA);
+});
+
+test('chave nova malformada é ignorada: vale a antiga, e o aviso não repete o valor', (t) => {
+  const avisos = t.mock.method(console, 'error', () => {});
+  for (const ruim of MALFORMADAS) {
+    ambiente({
+      SUPABASE_ANON_KEY: ANON, SUPABASE_SERVICE_ROLE_KEY: SERVICE,
+      SUPABASE_PUBLISHABLE_KEY: ruim, SUPABASE_SECRET_KEY: ruim,
+    });
+    assert.equal(chavePublicaSupabase(), ANON);
+    assert.equal(chaveSecretaSupabase(), SERVICE);
+  }
+  assert.equal(avisos.mock.callCount(), MALFORMADAS.length * 2);
+  const textos = avisos.mock.calls.map((chamada) => String(chamada.arguments[0]));
+  assert.ok(textos.some((texto) => texto.includes('SUPABASE_SECRET_KEY')));
+  assert.ok(textos.some((texto) => texto.includes('SUPABASE_PUBLISHABLE_KEY')));
+  for (const texto of textos) {
+    assert.ok(!texto.includes('sb_secret_'));
+    assert.ok(!texto.includes('de_teste'));
+  }
+});
+
+test('chave malformada sem outra para valer: a secreta lança erro e a pública devolve vazio', (t) => {
+  t.mock.method(console, 'error', () => {});
+  ambiente({ SUPABASE_PUBLISHABLE_KEY: MALFORMADAS[0], SUPABASE_SECRET_KEY: MALFORMADAS[0] });
+  assert.equal(chavePublicaSupabase(), '');
+  assert.throws(() => chaveSecretaSupabase(), (erro) => {
+    assert.match(erro.message, /SUPABASE_SECRET_KEY/);
+    assert.ok(!erro.message.includes('sb_secret_'));
+    return true;
+  });
 });
 
 test('chave pública cadastrada no lugar da secreta lança erro e não repete a chave', () => {

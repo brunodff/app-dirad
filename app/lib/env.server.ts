@@ -40,12 +40,36 @@ export function tipoDaChave(valor: string): TipoDeChave {
 }
 
 /**
+ * A chave viaja num cabeçalho HTTP: só cabe caractere visível do ASCII, sem espaço no meio,
+ * quebra de linha nem símbolo (como o "•" da chave ainda mascarada no painel).
+ */
+export function chaveBemFormada(valor: string): boolean {
+  return /^[\x21-\x7E]+$/.test(valor);
+}
+
+/**
+ * Lê a chave pelo nome novo e, se ele faltar ou vier malformado, pelo nome antigo.
+ * Espaço e quebra de linha nas pontas são aparados (erro comum ao colar). Um valor com caractere
+ * que não cabe num cabeçalho faria todo pedido ao Supabase falhar antes de sair do servidor,
+ * derrubando o login; por isso ele é ignorado, com aviso no log que não repete o valor.
+ */
+function lerChave(nomeNovo: string, nomeAntigo: string): string {
+  for (const nome of [nomeNovo, nomeAntigo]) {
+    const valor = String(optEnv(nome)).trim();
+    if (!valor) continue;
+    if (chaveBemFormada(valor)) return valor;
+    console.error(`[env] A variável ${nome} tem espaço, quebra de linha ou símbolo que não cabe numa chave e foi ignorada. Cole o valor de novo na hospedagem.`);
+  }
+  return '';
+}
+
+/**
  * Chave pública: é enviada ao navegador (presença em tempo real) e usada no login.
  * Devolve '' quando falta, e também quando o valor cadastrado é uma chave secreta,
  * para que um engano no cadastro nunca mande a chave secreta ao navegador.
  */
 export function chavePublicaSupabase(): string {
-  const valor = optEnv('SUPABASE_PUBLISHABLE_KEY') || optEnv('SUPABASE_ANON_KEY');
+  const valor = lerChave('SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY');
   if (valor && tipoDaChave(valor) === 'secreta') {
     console.error('[env] A variável da chave pública do Supabase contém uma chave secreta e foi ignorada. Corrija SUPABASE_PUBLISHABLE_KEY (ou SUPABASE_ANON_KEY) na hospedagem.');
     return '';
@@ -53,10 +77,10 @@ export function chavePublicaSupabase(): string {
   return valor;
 }
 
-/** Chave secreta: só no servidor, passa por cima do RLS. Lança erro quando falta ou quando é uma chave pública. */
+/** Chave secreta: só no servidor, passa por cima do RLS. Lança erro quando falta, quando está malformada ou quando é uma chave pública. */
 export function chaveSecretaSupabase(): string {
-  const valor = optEnv('SUPABASE_SECRET_KEY') || optEnv('SUPABASE_SERVICE_ROLE_KEY');
-  if (!valor) throw new Error('Env var ausente: SUPABASE_SECRET_KEY (ou SUPABASE_SERVICE_ROLE_KEY)');
+  const valor = lerChave('SUPABASE_SECRET_KEY', 'SUPABASE_SERVICE_ROLE_KEY');
+  if (!valor) throw new Error('Env var ausente ou malformada: SUPABASE_SECRET_KEY (ou SUPABASE_SERVICE_ROLE_KEY)');
   if (tipoDaChave(valor) === 'publica') {
     throw new Error('A variável da chave secreta do Supabase contém uma chave pública. Corrija SUPABASE_SECRET_KEY (ou SUPABASE_SERVICE_ROLE_KEY) na hospedagem.');
   }

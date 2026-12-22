@@ -49,13 +49,15 @@ export function chaveBemFormada(valor: string): boolean {
 
 /**
  * Lê a chave pelo nome novo e, se ele faltar ou vier malformado, pelo nome antigo.
- * Espaço e quebra de linha nas pontas são aparados (erro comum ao colar). Um valor com caractere
- * que não cabe num cabeçalho faria todo pedido ao Supabase falhar antes de sair do servidor,
- * derrubando o login; por isso ele é ignorado, com aviso no log que não repete o valor.
+ * Espaço nas pontas é aparado, e quebra de linha ou tabulação em qualquer ponto é removida: o
+ * painel do Supabase mostra a chave em dois pedaços, e copiá-la selecionando o texto traz uma
+ * quebra de linha no meio. Um valor que ainda tenha caractere que não cabe num cabeçalho (espaço
+ * no meio, símbolo) faria todo pedido ao Supabase falhar antes de sair do servidor, derrubando o
+ * login; por isso ele é ignorado, com aviso no log que não repete o valor.
  */
 function lerChave(nomeNovo: string, nomeAntigo: string): string {
   for (const nome of [nomeNovo, nomeAntigo]) {
-    const valor = String(optEnv(nome)).trim();
+    const valor = String(optEnv(nome)).replace(/[\r\n\t]+/g, '').trim();
     if (!valor) continue;
     if (chaveBemFormada(valor)) return valor;
     console.error(`[env] A variável ${nome} tem espaço, quebra de linha ou símbolo que não cabe numa chave e foi ignorada. Cole o valor de novo na hospedagem.`);

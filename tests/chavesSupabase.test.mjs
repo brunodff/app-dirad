@@ -105,8 +105,8 @@ test('sem chave secreta, lança erro que diz o nome da variável', () => {
 const MALFORMADAS = [
   'sb_secret_chave\u2022\u2022\u2022\u2022\u2022',
   'Secret keys sb_secret_chave_de_teste',
-  'sb_secret_chave\nde_teste',
-  'sb_secret_chave\tde_teste',
+  'sb_secret_chave de_teste',
+  'sb_secret_chave \nde_teste',
 ];
 
 test('chave bem formada só tem caractere visível do ASCII', () => {
@@ -118,6 +118,20 @@ test('espaço e quebra de linha nas pontas são aparados', () => {
   ambiente({ SUPABASE_PUBLISHABLE_KEY: `  ${PUBLICA}\n`, SUPABASE_SECRET_KEY: `${SECRETA}\r\n` });
   assert.equal(chavePublicaSupabase(), PUBLICA);
   assert.equal(chaveSecretaSupabase(), SECRETA);
+});
+
+test('chave copiada em duas linhas é emendada, sem aviso', (t) => {
+  const avisos = t.mock.method(console, 'error', () => {});
+  for (const quebra of ['\n', '\r\n', '\t', '\n\n']) {
+    ambiente({
+      SUPABASE_ANON_KEY: ANON, SUPABASE_SERVICE_ROLE_KEY: SERVICE,
+      SUPABASE_PUBLISHABLE_KEY: `sb_publishable_chave${quebra}_de_teste`,
+      SUPABASE_SECRET_KEY: `sb_secret_chave${quebra}_de_teste\n`,
+    });
+    assert.equal(chavePublicaSupabase(), PUBLICA);
+    assert.equal(chaveSecretaSupabase(), SECRETA);
+  }
+  assert.equal(avisos.mock.callCount(), 0);
 });
 
 test('chave nova malformada é ignorada: vale a antiga, e o aviso não repete o valor', (t) => {

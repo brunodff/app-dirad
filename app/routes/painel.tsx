@@ -1,6 +1,6 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { redirect, useLoaderData } from 'react-router';
-import { optEnv } from '~/lib/env.server';
+import { chavePublicaSupabase, optEnv } from '~/lib/env.server';
 import { useEffect } from 'react';
 import { usePresenca } from '~/lib/usePresenca';
 import { requireUser, getSession, commitSession } from '~/lib/session.server';
@@ -1551,7 +1551,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     movimentosDescartados, siscodecPedidos, apiToken, usuariosGerencial, solicitacoes, proximoNumDesc, modelos,
     painelComae,
     supabaseUrl: optEnv('SUPABASE_URL'),
-    anonKey:     optEnv('SUPABASE_ANON_KEY'),
+    anonKey:     chavePublicaSupabase(),
   };
 }
 

@@ -3,7 +3,7 @@ import { Form, redirect, useActionData, useNavigation } from 'react-router';
 import { createClient } from '@supabase/supabase-js';
 import { getSession, commitSession, type SessionData } from '~/lib/session.server';
 import { supabaseAdmin } from '~/lib/supabase.server';
-import { optEnv } from '~/lib/env.server';
+import { chavePublicaSupabase, optEnv } from '~/lib/env.server';
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const session = await getSession(request);
@@ -21,7 +21,7 @@ export async function action({ request }: ActionFunctionArgs) {
   }
 
   const supabaseUrl = optEnv('SUPABASE_URL');
-  const supabaseAnonKey = optEnv('SUPABASE_ANON_KEY');
+  const supabaseAnonKey = chavePublicaSupabase();
   if (!supabaseUrl || !supabaseAnonKey) {
     return { erro: 'Configuração de servidor incompleta. Contate o administrador.' };
   }

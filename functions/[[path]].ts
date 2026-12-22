@@ -2,7 +2,10 @@ import { createRequestHandler } from "@react-router/cloudflare";
 import * as build from "../build/server/index.js";
 
 const ENV_KEYS = [
-  "SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY",
+  "SUPABASE_URL",
+  // Chaves novas do Supabase (têm preferência) e as antigas, aceitas enquanto a troca não termina.
+  "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY",
+  "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY",
   "SYNC_SECRET_TOKEN", "SESSION_SECRET", "NODE_ENV",
   "API_CORS_ORIGIN", "API_SECRET", "RESEND_API_KEY", "RESEND_FROM", "APP_URL",
 ];

@@ -5,7 +5,8 @@
   var LS_KEY   = 'COMAE_despachos';
   var LS_USER  = 'COMAE_silas_user';
   var SB_URL   = 'https://uhkkparwcayrbvvbjple.supabase.co';
-  var SB_KEY   = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVoa2twYXJ3Y2F5cmJ2dmJqcGxlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTY3ODk1MTIsImV4cCI6MjA3MjM2NTUxMn0.AQC2SdFMbas3MhmW7jRBXrFLkiMreQpUI14eCUVELP8';
+  // Chave pública do Supabase (formato novo). É pública de propósito: quem protege os dados é o RLS.
+  var SB_KEY   = 'sb_publishable_CY1bLDnYgB6koVLBtAbIlA_r15_5qyR';
 
   var DEFAULT_PHRASES = [
     'Encaminho para providências. Respeitosamente.',

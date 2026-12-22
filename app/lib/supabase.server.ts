@@ -1,14 +1,14 @@
 import { createClient } from '@supabase/supabase-js';
-import { getEnv } from '~/lib/env.server';
+import { chavePublicaSupabase, chaveSecretaSupabase, getEnv } from '~/lib/env.server';
 
 /**
- * Client com service role — para operações de servidor (API routes, sync).
+ * Client com a chave secreta — para operações de servidor (API routes, sync).
  * NUNCA expor no bundle do cliente.
  */
 export function supabaseAdmin() {
   return createClient(
     getEnv('SUPABASE_URL'),
-    getEnv('SUPABASE_SERVICE_ROLE_KEY'),
+    chaveSecretaSupabase(),
     { auth: { autoRefreshToken: false, persistSession: false } },
   );
 }
@@ -43,12 +43,13 @@ export async function fetchAll<T = Record<string, unknown>>(
 }
 
 /**
- * Client anon — para leitura a partir de uma session JWT do usuário.
+ * Client com a chave pública — para leitura a partir de uma session JWT do usuário.
  * Passa o token para respeitar RLS.
  */
 export function supabaseFromRequest(request: Request) {
   const url = getEnv('SUPABASE_URL');
-  const anonKey = getEnv('SUPABASE_ANON_KEY');
+  const anonKey = chavePublicaSupabase();
+  if (!anonKey) throw new Error('Env var ausente: SUPABASE_PUBLISHABLE_KEY (ou SUPABASE_ANON_KEY)');
   const authorization = request.headers.get('Authorization') ?? '';
   const token = authorization.replace(/^Bearer\s+/, '');
 

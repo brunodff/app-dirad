@@ -222,7 +222,7 @@ function ehRecebidoPositivo_(r, ncCoopEmaer) {
 //    Descentralizado, pela linha da unidade) e NÃO recolhimento.
 function ehRecebidoLinha_(r, ncCoopEmaer, chaveRecebidaPositiva, ncEntraUnidade) {
   if (r.sinal === 0) return false;
-  if (extrairAno_(r.data) !== '2026') return false;   // painel só exibe 2026
+  if (extrairAno_(r.data) !== ANO_EXERCICIO) return false;   // painel só exibe o exercício
   if (r.sinal > 0) return ehRecebidoPositivo_(r, ncCoopEmaer);
 
   // ---- NEGATIVO = RECOLHIMENTO ----
@@ -345,7 +345,7 @@ function classificarDestaques_(registros) {
 function creditoDestaquesPorEvento_(registros) {
   const m = {};
   registros.forEach(function (r) {
-    if (!ehDestaqueEvento_(r.piCod, r.acaoCod) || extrairAno_(r.data) !== '2026') return;
+    if (!ehDestaqueEvento_(r.piCod, r.acaoCod) || extrairAno_(r.data) !== ANO_EXERCICIO) return;
     const k = r.ugRespCod + '|' + r.ndCod + '|' + r.acaoCod;
     m[k] = m[k] || {};
     m[k][r.operacao] = (m[k][r.operacao] || 0) + r.sinal;
@@ -641,7 +641,7 @@ function sincronizarTudoSemTrava_() {
 
     // Marca as SAÍDAS do COMAE (linha negativa do COMAE cuja NC chegou em unidade)
     function ehSaidaComae_(r) {
-      if (extrairAno_(r.data) !== '2026') return false;
+      if (extrairAno_(r.data) !== ANO_EXERCICIO) return false;
       if (r.ugRespCod !== UG_COMAE) return false;
       if (r.sinal >= 0) return false;
       if (!ncValida_(r.nc)) return false;   // sem NC válida não há par possível
@@ -665,7 +665,7 @@ function sincronizarTudoSemTrava_() {
     // Exclui CORREÇÃO DE UGR: ali a NC foi emitida na UGR errada e reemitida — é ajuste
     // administrativo, não devolução.
     function ehDevolucaoComae_(r) {
-      if (extrairAno_(r.data) !== '2026') return false;
+      if (extrairAno_(r.data) !== ANO_EXERCICIO) return false;
       if (r.ugRespCod !== UG_COMAE) return false;
       if (r.sinal <= 0) return false;
       if (!ncValida_(r.nc)) return false;
@@ -699,7 +699,7 @@ function sincronizarTudoSemTrava_() {
     const jaNoRec = {};
     recComae.forEach(function (r) { jaNoRec[r.nc + '|' + r.ndCod + '|' + r.sinal] = true; });
     const complementoComae = base.registros.filter(function (r) {
-      if (extrairAno_(r.data) !== '2026') return false;
+      if (extrairAno_(r.data) !== ANO_EXERCICIO) return false;
       if (r.ugRespCod !== UG_COMAE) return false;
       if (r.sinal === 0) return false;
       if (ehSaidaComae_(r)) return false;                                  // é saída
@@ -1075,7 +1075,18 @@ function lerBaseNC_(nomeAba) {
     });
   });
 
+  definirAnoExercicio_(out);
   return { registros: classificarDestaques_(out), auditoria: aud, inicio: inicio };
+}
+
+// Exercício do painel: o ano mais recente com nota de crédito na base (definido ao ler a base). Em
+// janeiro, quando o relatório trouxer a primeira NC do ano novo, o painel e a BD passam sozinhos para ele.
+let ANO_EXERCICIO = String(new Date().getFullYear());
+function definirAnoExercicio_(registros) {
+  let max = '';
+  registros.forEach(function (r) { const a = extrairAno_(r.data); if (/^[0-9]{4}$/.test(a) && a > max) max = a; });
+  if (max) ANO_EXERCICIO = max;
+  return ANO_EXERCICIO;
 }
 
 // ═══ CONSTRUTOR DAS ABAS DE CRÉDITO (com sub-blocos opcionais) ══════════
@@ -1506,7 +1517,7 @@ function gerarBaseCreditoPBI_(registros) {
                'ACAO_COD', 'ACAO_NOME', 'PI_COD'];
   const linhas = [cab];
   registros.forEach(function (r) {
-    if (extrairAno_(r.data) !== '2026') return;   // painel só usa 2026
+    if (extrairAno_(r.data) !== ANO_EXERCICIO) return;   // painel só usa o exercício
     linhas.push([
       r.operacao, r.ugExecCod, r.ugExecNome, r.data, r.nc, r.descricao,
       r.ugRespCod, r.ugRespNome, r.ndCod, r.ndNome, r.direfCod, r.direfNome,
@@ -1992,7 +2003,7 @@ function diagnosticarBase() {
       const liq = {};    // chave -> líquido do COMAE no crédito
       base.registros.forEach(function (r) {
         if (r.ugRespCod !== UG_COMAE) return;
-        if (extrairAno_(r.data) !== '2026') return;
+        if (extrairAno_(r.data) !== ANO_EXERCICIO) return;
         const k = r.operacao + '|' + r.ndCod + '|' + r.ugExecCod;
         liq[k] = (liq[k] || 0) + r.sinal;
       });

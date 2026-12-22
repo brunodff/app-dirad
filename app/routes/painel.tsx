@@ -985,6 +985,10 @@ export async function loader({ request }: LoaderFunctionArgs) {
   if (!ABAS_VALIDAS.includes(aba)) throw redirect('/painel');
 
   const db = supabaseAdmin();
+  // Exercício do painel: o mais recente da base (em janeiro passa sozinho para o ano novo)
+  const { data: exRow } = await db.from('movimentos_credito').select('exercicio')
+    .neq('tipo_calculado', 'IGNORADO').order('exercicio', { ascending: false }).limit(1).maybeSingle();
+  const exercicio = (exRow as { exercicio?: number } | null)?.exercicio ?? new Date().getFullYear();
 
   // Só busca operações desativadas nas abas que realmente precisam
   const abasComDesativadas = new Set(['feed', 'operacoes', 'execucao', 'rascunho', 'siscodec', 'desativados', 'graficos', 'comparativo']);
@@ -1070,7 +1074,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
       let query = db
         .from('movimentos_credito')
         .select('id, operacao, tipo_calculado, nd_cod, nd_nome, nc, data, valor, descricao, ug_exec_cod, ug_exec_nome, ug_resp_nome, ug_destino_nome, subop, pedido, favorecido_nome, acao_cod, acao_nome')
-        .eq('exercicio', 2026)
+        .eq('exercicio', exercicio)
         .neq('tipo_calculado', 'IGNORADO')
         .order('data', { ascending: false })
         .order('id', { ascending: false });
@@ -1088,11 +1092,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
     const [{ data: movsRaw }, { data: opsDisp }, { data: ndsDisp }, { data: ugExecsDisp }, { data: ugDestinosDisp }, { data: acoesDisp }, { data: resumoGlobal }] = await Promise.all([
       temFiltro ? fetchAll(buildFeed) : buildFeed().limit(400),
-      fetchAll<{ operacao: string }>(() => db.from('movimentos_credito').select('operacao').eq('exercicio', 2026).neq('tipo_calculado', 'IGNORADO').order('id')),
-      fetchAll<{ nd_cod: string; nd_nome: string }>(() => db.from('movimentos_credito').select('nd_cod, nd_nome').eq('exercicio', 2026).neq('tipo_calculado', 'IGNORADO').order('id')),
-      fetchAll<{ ug_exec_nome: string }>(() => db.from('movimentos_credito').select('ug_exec_nome').eq('exercicio', 2026).neq('tipo_calculado', 'IGNORADO').order('id')),
-      fetchAll<{ ug_destino_nome: string }>(() => db.from('movimentos_credito').select('ug_destino_nome').eq('exercicio', 2026).eq('tipo_calculado', 'DESCENTRALIZADO').not('ug_destino_nome', 'is', null).order('id')),
-      fetchAll<{ acao_cod: string; acao_nome: string | null }>(() => db.from('movimentos_credito').select('acao_cod, acao_nome').eq('exercicio', 2026).neq('tipo_calculado', 'IGNORADO').not('acao_cod', 'is', null).order('id')),
+      fetchAll<{ operacao: string }>(() => db.from('movimentos_credito').select('operacao').eq('exercicio', exercicio).neq('tipo_calculado', 'IGNORADO').order('id')),
+      fetchAll<{ nd_cod: string; nd_nome: string }>(() => db.from('movimentos_credito').select('nd_cod, nd_nome').eq('exercicio', exercicio).neq('tipo_calculado', 'IGNORADO').order('id')),
+      fetchAll<{ ug_exec_nome: string }>(() => db.from('movimentos_credito').select('ug_exec_nome').eq('exercicio', exercicio).neq('tipo_calculado', 'IGNORADO').order('id')),
+      fetchAll<{ ug_destino_nome: string }>(() => db.from('movimentos_credito').select('ug_destino_nome').eq('exercicio', exercicio).eq('tipo_calculado', 'DESCENTRALIZADO').not('ug_destino_nome', 'is', null).order('id')),
+      fetchAll<{ acao_cod: string; acao_nome: string | null }>(() => db.from('movimentos_credito').select('acao_cod, acao_nome').eq('exercicio', exercicio).neq('tipo_calculado', 'IGNORADO').not('acao_cod', 'is', null).order('id')),
       db.from('resumo_por_operacao').select('operacao, recebido, descentralizado'),
     ]);
 
@@ -1145,7 +1149,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     const { data: acoesOpRaw } = await fetchAll<{ operacao: string; acao_cod: string | null; acao_nome: string | null }>(() => db
       .from('movimentos_credito')
       .select('operacao, acao_cod, acao_nome')
-      .eq('exercicio', 2026)
+      .eq('exercicio', exercicio)
       .neq('tipo_calculado', 'IGNORADO')
       .not('acao_cod', 'is', null)
       .order('id'));
@@ -1445,12 +1449,12 @@ export async function loader({ request }: LoaderFunctionArgs) {
         let allMovs: MovimentoRow[] = [];
         if (ncs.length > 0) {
           const { data: byNc } = await db.from('movimentos_credito').select(COLS)
-            .eq('exercicio', 2026).neq('tipo_calculado', 'IGNORADO').in('nc', ncs);
+            .eq('exercicio', exercicio).neq('tipo_calculado', 'IGNORADO').in('nc', ncs);
           allMovs.push(...((byNc ?? []) as unknown as MovimentoRow[]));
         }
         if (ops.length > 0) {
           const { data: byOp } = await fetchAll(() => db.from('movimentos_credito').select(COLS)
-            .eq('exercicio', 2026).neq('tipo_calculado', 'IGNORADO').in('operacao', ops).order('id'));
+            .eq('exercicio', exercicio).neq('tipo_calculado', 'IGNORADO').in('operacao', ops).order('id'));
           allMovs.push(...((byOp ?? []) as unknown as MovimentoRow[]));
         }
 
@@ -1462,7 +1466,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     }
 
     // Opções de operações para o dropdown
-    const { data: opsRaw } = await fetchAll<{ operacao: string }>(() => db.from('movimentos_credito').select('operacao').eq('exercicio', 2026).order('id'));
+    const { data: opsRaw } = await fetchAll<{ operacao: string }>(() => db.from('movimentos_credito').select('operacao').eq('exercicio', exercicio).order('id'));
     const opsDisp = [...new Set((opsRaw ?? []).map(r => r.operacao as string))]
       .filter(op => !opsDesativadas.includes(op)).sort();
     opcoesFiltro = { operacoes: opsDisp, nds: [] };
@@ -1495,7 +1499,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
     const maxNumDesc = (maxNumDescRow as { num_desc?: number | null } | null)?.num_desc ?? null;
     proximoNumDesc = maxNumDesc !== null ? maxNumDesc + 1 : null;
 
-    const { data: opsRaw } = await fetchAll<{ operacao: string }>(() => db.from('movimentos_credito').select('operacao').eq('exercicio', 2026).order('id'));
+    const { data: opsRaw } = await fetchAll<{ operacao: string }>(() => db.from('movimentos_credito').select('operacao').eq('exercicio', exercicio).order('id'));
     const opsDisp = [...new Set((opsRaw ?? []).map(r => r.operacao as string))]
       .filter(op => !opsDesativadas.includes(op)).sort();
     opcoesFiltro = { operacoes: opsDisp, nds: [] };

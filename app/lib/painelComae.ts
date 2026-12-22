@@ -206,6 +206,9 @@ export type Classificacao = {
 
 /** Classifica todas as linhas de uma vez (os pareamentos olham a base inteira, como o ALL do DAX). */
 export function classificar(linhas: Linha[]): Classificacao[] {
+  // Exercício do painel: o ano mais recente da base (em janeiro passa sozinho para o ano novo)
+  const anoAtual = linhas.reduce((m, l) => (/^\d{4}$/.test(l.ano) && l.ano > m ? l.ano : m), '')
+    || String(new Date().getFullYear());
   const porNC = new Map<string, Linha[]>();
   for (const l of linhas) {
     if (!porNC.has(l.nc)) porNC.set(l.nc, []);
@@ -247,12 +250,12 @@ export function classificar(linhas: Linha[]): Classificacao[] {
     const ehOpExcecao = opCoop || opAmpla || r.opNorm.includes('COMAEX') || r.opNorm.includes('HEMATITA');
     const negativoOk = r.valor < 0 && !ncEntraUnidade
       && (descRecebida || (opAmpla && r.comae) || (temPositivaMesmaUG && !ehOpExcecao));
-    const ehRecebido = r.ano === '2026' && r.ncValida
+    const ehRecebido = r.ano === anoAtual && r.ncValida
       && ((coopEmaer || excecaoPontual) || (!r.diretoria && (positivoOk || negativoOk)));
 
     // EH_DESCENTRALIZADO (linha da unidade que recebeu do COMAE ou devolveu a ele)
     const ncPreenchida = r.nc !== '' && r.nc !== '—' && r.nc !== '-';
-    const ehDescentralizado = r.ano === '2026' && ncPreenchida && !r.comae && !rmjInterno
+    const ehDescentralizado = r.ano === anoAtual && ncPreenchida && !r.comae && !rmjInterno
       && !t.includes('CORRECAO DE UGR')
       && ((r.valor > 0 && ncSaiComae) || (r.valor < 0 && ncEntraComae));
 

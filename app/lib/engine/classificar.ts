@@ -5,7 +5,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { normalizar, extrairAno } from './normalizar';
+import { normalizar, extrairAno, anoExercicio } from './normalizar';
 import {
   UG_COMAE,
   DEFAULT_EXCECOES_NC,
@@ -49,6 +49,8 @@ export function classificar(
   const excecoesNC = config.excecoesNC
     ? resolverExcecoesNC(config.excecoesNC)
     : DEFAULT_EXCECOES_NC;
+  // Exercício do painel: o ano mais recente da base (a planilha manda só ele)
+  const ano = config.exercicio ?? anoExercicio(registros.map(r => r.data));
 
   // ── SETS DE APOIO (construídos de TODOS os anos) ──────────────────────────
   const ncCoopEmaer = construirSetsCooperacion(registros);
@@ -76,14 +78,14 @@ export function classificar(
   }
   const primeiraSaida = new Map<string, string>(); // "op|UGR destino" → data da primeira saída do COMAE
   for (const r of registros) {
-    if (!ehSaidaComae(r, ncEntraUnidade)) continue;
+    if (!ehSaidaComae(r, ncEntraUnidade, ano)) continue;
     for (const ugr of ugrsUnidadePorNC.get(chaveNC(r))?.pos ?? []) {
       const k = normalizar(r.operacao) + '|' + ugr;
       const d = primeiraSaida.get(k);
       if (d === undefined || r.data < d) primeiraSaida.set(k, r.data);
     }
   }
-  const ehDevolucao = (r: MovimentoCredito) => ehDevolucaoComae(r, ncNegativaEmUnidade)
+  const ehDevolucao = (r: MovimentoCredito) => ehDevolucaoComae(r, ncNegativaEmUnidade, ano)
     && [...(ugrsUnidadePorNC.get(chaveNC(r))?.neg ?? [])].some((ugr) => {
       const d = primeiraSaida.get(normalizar(r.operacao) + '|' + ugr);
       return d !== undefined && d <= r.data;
@@ -105,26 +107,26 @@ export function classificar(
   for (let i = 0; i < n; i++) {
     const r = registros[i];
 
-    if (extrairAno(r.data) !== '2026') continue;
+    if (extrairAno(r.data) !== ano) continue;
 
     if (r.ugRespCod === UG_COMAE) {
       // Ordem: DESCENTRALIZADO → DEVOLUCAO → RECEBIDO (mirrors Leitor.gs)
-      if (ehSaidaComae(r, ncEntraUnidade)) {
+      if (ehSaidaComae(r, ncEntraUnidade, ano)) {
         tipos[i] = 'DESCENTRALIZADO';
       } else if (ehDevolucao(r)) {
         tipos[i] = 'DEVOLUCAO';
-      } else if (ehRecebidoLinha(r, ncCoopEmaer, chaveRecebidaPositiva, ncEntraUnidade, excecoesNC)) {
+      } else if (ehRecebidoLinha(r, ncCoopEmaer, chaveRecebidaPositiva, ncEntraUnidade, excecoesNC, ano)) {
         tipos[i] = 'RECEBIDO';
       }
     } else {
-      if (ehRecebidoUnidades(r, ncCoopEmaer, chaveRecebidaPositiva, ncEntraUnidade, excecoesNC)) {
+      if (ehRecebidoUnidades(r, ncCoopEmaer, chaveRecebidaPositiva, ncEntraUnidade, excecoesNC, ano)) {
         tipos[i] = 'RECEBIDO_UNIDADES';
       }
     }
   }
 
   // ── 2.ª PASSAGEM: complementoComae ──────────────────────────────────────
-  // Movimentos do COMAE em 2026 que não são saídas nem devoluções e ainda não estão
+  // Movimentos do COMAE no exercício que não são saídas nem devoluções e ainda não estão
   // em RECEBIDO — trocas de ND, ajustes internos, etc. Leitor.gs os inclui em recComae.
   const jaClassificado = new Set<string>();
   for (let i = 0; i < n; i++) {
@@ -136,7 +138,7 @@ export function classificar(
 
   for (let i = 0; i < n; i++) {
     const r = registros[i];
-    if (extrairAno(r.data) !== '2026') continue;
+    if (extrairAno(r.data) !== ano) continue;
     if (r.ugRespCod !== UG_COMAE) continue;
     if (r.valor === 0) continue;
     if (tipos[i] === 'DESCENTRALIZADO' || tipos[i] === 'DEVOLUCAO') continue;
@@ -171,7 +173,7 @@ export function classificar(
       subop: subOpDe(r.operacao, r.descricao) || null,
       ugDestinoCod:  destino?.cod  ?? null,
       ugDestinoNome: destino?.nome ?? null,
-      exercicio: 2026,
+      exercicio: Number(ano),
       hashLinha: hashMovimento(r),
     };
   });

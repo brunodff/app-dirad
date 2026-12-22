@@ -75,6 +75,8 @@ export interface ExcecaoNC {
 export interface ConfigEngine {
   /** Exceções por NC carregadas do banco. Se omitido, usa os defaults do Leitor.gs. */
   excecoesNC?: ExcecaoNC[];
+  /** Exercício do painel ('2026'). Se omitido, o ano mais recente das datas (anoExercicio). */
+  exercicio?: string;
 }
 
 // ── Totais por operação (resultado do motor + empenhos) ──────────────────────

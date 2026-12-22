@@ -268,3 +268,15 @@ test('desativar a operação efetiva (SEMANA DA PATRIA) tira só as linhas dela 
   ], [], ['SEMANA DA PATRIA']);
   assert.deepEqual(paginaComae(d, F).controle.linhas.map((l) => [l.opEf, l.a]), [['DESTAQUES', 200]]);
 });
+
+test('virada de ano: com notas de 2027 na base, o painel passa para 2027 sozinho', () => {
+  const d = prepararDadosComae([
+    cred({ ...COMAE, nc: '2026NC000010', data: '2026-11-10', valor: 999, descricao: 'ATENDER 9/EMAER-5SC2/2026' }),
+    cred({ ...COMAE, nc: '2027NC000010', data: '2027-01-08', valor: 700, descricao: 'ATENDER 1/EMAER-5SC2/2027' }),
+    cred({ ...COMAE, nc: '2027NC000020', data: '2027-01-09', valor: -300 }),
+    cred({ nc: '2027NC000020', data: '2027-01-09', valor: 300 }),
+  ], []);
+  const p = paginaComae(d, { ...F, ano: '2027' });
+  assert.equal(p.cabecalho.recebido, 700, 'só o recebido de 2027');
+  assert.equal(p.cabecalho.descentralizado, 300);
+});

@@ -218,6 +218,8 @@ export async function ingerir(
 
     // ── Classificação ────────────────────────────────────────────────────────
     const classificados = classificar(registrosBrutos, configFinal);
+    // Exercício desta carga (o ano mais recente da planilha): a purga abaixo só mexe nele
+    const exercicio = classificados[0]?.exercicio ?? new Date().getFullYear();
 
     // ── Carrega overrides ativos ─────────────────────────────────────────────
     const { data: overrides } = await db
@@ -306,7 +308,7 @@ export async function ingerir(
       const { error: purgeErr } = await db
         .from('movimentos_credito')
         .update({ tipo_calculado: 'IGNORADO', atualizado_em: new Date().toISOString() })
-        .eq('exercicio', 2026)
+        .eq('exercicio', exercicio)
         .lt('sync_id', syncId)
         .neq('tipo_calculado', 'IGNORADO');
       if (purgeErr) erros.push(`Purga stale: ${purgeErr.message}`);

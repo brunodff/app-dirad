@@ -189,7 +189,7 @@ export function ehRecebidoPositivo(
 // ── CLASSIFICAÇÃO COMPLETA DE LINHA (positivo + recolhimento) ───────────────
 /**
  * Decide se uma linha (qualquer sinal) entra nas abas de Recebido.
- * Para 2026 apenas.
+ * Só o exercício do painel (`ano`, ver anoExercicio).
  */
 export function ehRecebidoLinha(
   r: MovimentoCredito,
@@ -197,9 +197,10 @@ export function ehRecebidoLinha(
   chaveRecebidaPositiva: Set<string>,
   ncEntraUnidade: Set<string>,
   excecoesNC: Array<{ opRe: RegExp; digitos: string }>,
+  ano: string,
 ): boolean {
   if (r.valor === 0) return false;
-  if (extrairAno(r.data) !== '2026') return false;
+  if (extrairAno(r.data) !== ano) return false;
   if (r.valor > 0) return ehRecebidoPositivo(r, ncCoopEmaer, excecoesNC);
 
   // ---- NEGATIVO = RECOLHIMENTO ----
@@ -224,8 +225,9 @@ export function ehRecebidoLinha(
 export function ehSaidaComae(
   r: MovimentoCredito,
   ncEntraUnidade: Set<string>,
+  ano: string,
 ): boolean {
-  if (extrairAno(r.data) !== '2026') return false;
+  if (extrairAno(r.data) !== ano) return false;
   if (r.ugRespCod !== UG_COMAE) return false;
   if (r.valor >= 0) return false;
   if (!r.nc || r.nc === 'SEM NC') return false;
@@ -248,8 +250,9 @@ export function ehSaidaComae(
 export function ehDevolucaoComae(
   r: MovimentoCredito,
   ncNegativaEmUnidade: Set<string>,
+  ano: string,
 ): boolean {
-  if (extrairAno(r.data) !== '2026') return false;
+  if (extrairAno(r.data) !== ano) return false;
   if (r.ugRespCod !== UG_COMAE) return false;
   if (r.valor <= 0) return false;
   if (!ncNegativaEmUnidade.has(chaveNC(r))) return false;
@@ -268,9 +271,10 @@ export function ehRecebidoUnidades(
   chaveRecebidaPositiva: Set<string>,
   ncEntraUnidade: Set<string>,
   excecoesNC: Array<{ opRe: RegExp; digitos: string }>,
+  ano: string,
 ): boolean {
   if (r.ugRespCod === UG_COMAE) return false;
-  if (!ehRecebidoLinha(r, ncCoopEmaer, chaveRecebidaPositiva, ncEntraUnidade, excecoesNC)) return false;
+  if (!ehRecebidoLinha(r, ncCoopEmaer, chaveRecebidaPositiva, ncEntraUnidade, excecoesNC, ano)) return false;
   // 3.2.e — CATRIMANI: UNIDADES só vê EMAER estrito
   if (RE_OP_CATRIMANI.test(normalizar(r.operacao)) && !RE_EMAER.test(r.descricao)) return false;
   return true;

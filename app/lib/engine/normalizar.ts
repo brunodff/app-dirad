@@ -32,6 +32,19 @@ export function extrairAno(data: unknown): string {
 }
 
 /**
+ * Exercício do painel: o ano mais recente que aparece nas datas da base. Em janeiro, quando o relatório
+ * trouxer a primeira nota do ano novo, o painel passa sozinho para ele (sem ano fixo no código).
+ */
+export function anoExercicio(datas: Iterable<unknown>): string {
+  let max = '';
+  for (const d of datas) {
+    const a = extrairAno(d);
+    if (/^\d{4}$/.test(a) && a > max) max = a;
+  }
+  return max || String(new Date().getFullYear());
+}
+
+/**
  * Converte valor de data bruto (vindo do Apps Script via JSON) para string ISO.
  * Apps Script serializa Date como ISO; Sheets pode armazenar serial de Excel (número)
  * ou string dd/mm/yyyy.

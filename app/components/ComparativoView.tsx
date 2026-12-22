@@ -32,7 +32,7 @@ function dataBr(iso: string | null): string {
 
 // ── Visões ────────────────────────────────────────────────────────────────────
 
-type Visao = 'componente' | 'nd' | 'recebedor';
+type Visao = 'componente' | 'nd' | 'recebedor' | 'origem';
 
 const VISOES: Record<Visao, { rotulo: string; col: string[]; cor: string[]; f: (v: Valores) => number[] }> = {
   componente: {
@@ -53,6 +53,12 @@ const VISOES: Record<Visao, { rotulo: string; col: string[]; cor: string[]; f: (
     cor: ['#25A3A3', '#C77DD6'],
     f: v => [v.celog30 + v.celog39, v.dirmab30 + v.dirmab39],
   },
+  origem: {
+    rotulo: 'Por origem',
+    col: ['Pelo COMAE', 'Direto do EMAER'],
+    cor: ['#5FA8E0', '#E0A35F'],
+    f: v => [v.comae, v.emaer],
+  },
 };
 
 const COR_COMPONENTE: Record<Componente, string> = {
@@ -63,7 +69,7 @@ const COR_ANT = '#6B7A90';
 const COR_ATUAL = '#5FA8E0';
 
 function somar(linhas: LinhaComparativo[], ano: number): Valores {
-  const t: Valores = { celog30: 0, celog39: 0, dirmab30: 0, dirmab39: 0, comb: 0, sup: 0, mnt: 0, out: 0 };
+  const t: Valores = { celog30: 0, celog39: 0, dirmab30: 0, dirmab39: 0, comb: 0, sup: 0, mnt: 0, out: 0, comae: 0, emaer: 0 };
   for (const l of linhas) {
     const v = l.porAno[ano];
     if (!v) continue;
@@ -157,7 +163,10 @@ function DetalheNcs({ linha, anoAnt, anoAtual, colSpan }: { linha: LinhaComparat
                   <td className="py-1 pr-3 whitespace-nowrap">
                     <ComponenteChip componente={n.componente ?? 'sem'} chegadaNc={n.chegadaNc ?? null} chegadaNd={n.chegadaNd ?? null} nd={n.nd} />
                   </td>
-                  <td className="py-1 pr-3 text-slate-500 whitespace-nowrap" title="Órgão do pedido citado na NC">{n.pedido}</td>
+                  <td className="py-1 pr-3 text-slate-500 whitespace-nowrap" title="Órgão do pedido citado na NC">
+                    {n.pedido}
+                    {n.via === 'EMAER' && <span className="ml-1.5 px-1 rounded text-[9px]" style={{ color: '#E0A35F', border: '1px solid #E0A35F55' }} title="Crédito que o EMAER mandou direto, sem passar pelo COMAE">direto</span>}
+                  </td>
                   <td className="py-1 pr-3 text-right tabular-nums whitespace-nowrap" style={{ color: n.valor < 0 ? '#E06A6A' : '#CBD5E1' }}>{brl(n.valor)}</td>
                   <td className="py-1 text-slate-500 truncate max-w-[520px]" title={n.descricao}>{n.descricao}</td>
                 </tr>
@@ -226,7 +235,8 @@ export function ComparativoView({ dados }: { dados: ComparativoDados | null }) {
         <div>
           <h2 className="text-sm font-bold text-white mb-0.5">Comparativo {anoAnt} × {anoAtual}</h2>
           <p className="text-[10px] text-slate-500">
-            Crédito do CLHV descentralizado pelo COMAE para o CELOG (UGR 120071) e a DIRMAB (UGR 120038), em 339030 e 339039
+            Crédito do CLHV que chegou ao CELOG (UGR 120071) e à DIRMAB (UGR 120038) nas operações do COMAE, em 339030 e 339039:
+            descentralizado pelo COMAE ou mandado direto pelo EMAER
           </p>
         </div>
         <div className="flex rounded-lg overflow-hidden" style={{ border: '1px solid #1E3050' }}>
@@ -345,9 +355,14 @@ export function ComparativoView({ dados }: { dados: ComparativoDados | null }) {
             créditos que não são do CLHV (ex.: Semana da Pátria). Abra a operação para ver o componente e a nota de cada documento.
           </p>
           <p>
-            Crédito que chegou ao CELOG/DIRMAB por outros órgãos (EMAER, COMGAP, COMPREP) sem passar pelo COMAE não entra. A mesma
-            operação muda de PI a cada ano e é juntada pelo nome; operações com nomes diferentes (ex.: Ágata Amazônia 2025 × Ágata
-            Amazônia Ocidental 2026) ficam em linhas separadas.
+            <span className="text-white">Direto do EMAER:</span> crédito do CLHV que o EMAER mandou ao CELOG/DIRMAB sem passar pelo
+            COMAE (pedido "…/EMAER-5SC2/…"), nas operações em que o COMAE atuou no ano (ex.: MAFFS {anoAtual}). Veja a divisão na
+            visão "Por origem". Remanejamentos pedidos pelo próprio CELOG/DIRMAB, pelo COMGAP ou pelo COMPREP não entram.
+          </p>
+          <p>
+            A mesma operação muda de PI a cada ano e é juntada pelo nome; a Ágata Amazônia de 2025 é a Ágata Amazônia Ocidental de
+            2026. O PI genérico "OPERACOES" de 2025 é separado pela ação: 21I2 = apoio aos brasileiros deportados dos EUA; as demais,
+            Operação BRICS. O PI "ESTADO DO AMAZONAS." foi a Op Amanaci em 2025 e o MAFFS em 2026.
           </p>
           <p className="opacity-80">Fontes: Painel COMAE ({anoAtual}) e aba CREDITO_COMAE do Tesouro Gerencial ({anoAnt}). Clique numa operação para ver os documentos.</p>
         </section>

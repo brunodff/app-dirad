@@ -6,7 +6,7 @@
  */
 
 import { parseData, parseValor, normalizaNd, normalizaUg } from './engine/normalizar';
-import { chegadasDoRelatorio, classificarPassagens, type Componente } from './componenteClhv';
+import { chegadasDoRelatorio, classificarPassagens, componenteDe, pistaDaDescricao, type Componente } from './componenteClhv';
 
 // ── Leitura da aba ────────────────────────────────────────────────────────────
 
@@ -74,18 +74,24 @@ export const RECEBEDORES: Record<string, 'CELOG' | 'DIRMAB'> = { '120071': 'CELO
 export const NDS_COMPARATIVO = ['339030', '339039'] as const;
 
 /**
- * Por ND e recebedor (celog30…dirmab39) e por componente do CLHV (comb, sup, mnt; out = misto ou sem
- * identificação). As duas divisões somam o mesmo total.
+ * Por ND e recebedor (celog30…dirmab39), por componente do CLHV (comb, sup, mnt; out = misto ou sem
+ * identificação) e por origem (comae = descentralizado pelo COMAE; emaer = direto do EMAER). As três
+ * divisões somam o mesmo total.
  */
 export type Valores = {
   celog30: number; celog39: number; dirmab30: number; dirmab39: number;
   comb: number; sup: number; mnt: number; out: number;
+  comae: number; emaer: number;
 };
 
-/** Uma descentralização do COMAE para CELOG/DIRMAB (valor +) ou devolução deles ao COMAE (−). */
+/**
+ * Uma descentralização do COMAE para CELOG/DIRMAB (valor +) ou devolução deles ao COMAE (−); com
+ * `via: 'EMAER'`, crédito que o EMAER mandou direto ao CELOG/DIRMAB numa operação do COMAE.
+ */
 export type ItemComparativo = {
   ano: number; op: string; pi: string; nc: string | null; data: string | null; nd: string;
   recebedor: 'CELOG' | 'DIRMAB'; valor: number; descricao: string;
+  via?: 'COMAE' | 'EMAER';
   /** Componente do CLHV (aplicarComponentes); sem ele, conta como sem identificação. */
   componente?: Componente;
   /** Nota da DIREF ao CELOG que levou esse crédito, quando achada (e a ND dela). */
@@ -104,7 +110,7 @@ export type LinhaComparativo = {
 };
 export type ComparativoDados = { anos: number[]; linhas: LinhaComparativo[] };
 
-const zero = (): Valores => ({ celog30: 0, celog39: 0, dirmab30: 0, dirmab39: 0, comb: 0, sup: 0, mnt: 0, out: 0 });
+const zero = (): Valores => ({ celog30: 0, celog39: 0, dirmab30: 0, dirmab39: 0, comb: 0, sup: 0, mnt: 0, out: 0, comae: 0, emaer: 0 });
 const CAMPO_COMPONENTE: Record<Componente, 'comb' | 'sup' | 'mnt' | 'out'> = {
   combustivel: 'comb', suprimento: 'sup', manutencao: 'mnt', misto: 'out', sem: 'out',
 };
@@ -128,23 +134,37 @@ const EVENTOS_DESTAQUES: [string, RegExp][] = [
   ['APOIO MS NA TIY', /\bTIY\b|MINISTERIO DA SAUDE/],
   ['OPERACAO ATLAS', /\bOP(ERACAO|\.)? ATLAS\b/],
 ];
-export function nomeOperacao(piCod: string, acaoCod: string, piNome: string, descricao = ''): string {
+/** Nome do PI da Operação BRICS em 2025: o crédito dela no PI genérico "OPERACOES" junta-se a ele. */
+const NOME_BRICS_2025 = 'LIDERES DO BRICS 2025 REF 2025NC001210';
+
+export function nomeOperacao(piCod: string, acaoCod: string, piNome: string, descricao = '', ano: number | null = null): string {
   // Ação 20YJ: só o TED da Operação Gota, inclusive a parte remanejada para o PI 00000CAMBIO
   if (acaoCod === '20YJ') return 'OPERACAO GOTA';
+  // PI genérico "OPERACOES" de 2025: a ação 21I2 é o transporte dos brasileiros deportados dos EUA; as
+  // demais (2000, 2048 e 2868, o "detalhamento SIOP 542225") são da Operação BRICS.
+  if (piCod === 'CE0101OPERS' && ano === 2025) {
+    return acaoCod === '21I2' || normDesc(descricao).includes('DEPORTADOS') ? 'APOIO A DEPORTADOS DOS EUA' : NOME_BRICS_2025;
+  }
+  // PI AM0000HSOU0 ("ESTADO DO AMAZONAS."): em 2025 foi a Op Amanaci (estiagem); em 2026, o MAFFS.
+  if (piCod === 'AM0000HSOU0' && ano === 2025) return 'OP AMANACI';
   if (piCod !== 'D0000010000' || ACOES_OPERACAO_DESTAQUES.includes(acaoCod)) return piNome;
   const d = normDesc(descricao);
   return EVENTOS_DESTAQUES.find(([, re]) => re.test(d))?.[0] ?? 'DESTAQUES';
 }
 
+/** Mesma operação com outro nome em outro ano, conforme o COMAE: a Ágata Amazônia de 2025 é a Ocidental de 2026. */
+const MESMA_OPERACAO: Record<string, string> = { 'AGATA AMAZONIA': 'AGATA AMAZONIA OCIDENTAL' };
+
 /** "OP CATRIMANI II" (2025) e "OP CATRIMANI II" (2026) → "CATRIMANI II": sem prefixo, ano e acento. */
 export function nomeCanonico(nome: string): string {
-  return nome
+  const c = nome
     .normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase()
     .replace(/\s+-\s+A CARGO D[OA] .*$/, '')
     .replace(/^(OPERACAO|OP\.?)\s+/, '')
     .replace(/\b20\d{2}\b/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+  return MESMA_OPERACAO[c] ?? c;
 }
 
 const normDesc = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
@@ -183,10 +203,43 @@ export function descentralizacoesDoRelatorio(linhas: LinhaComae[], anos: Set<num
       const devol = x.valor < 0 && comaeRecebe && !d.includes('ANULACAO PARA DESCENTRALIZACAO');
       if (!desc && !devol) continue;
       out.push({
-        ano: x.ano!, op: nomeOperacao(x.pi_cod, x.acao_cod, x.pi_nome, x.descricao), pi: x.pi_cod, nc: x.nc, data: x.data,
-        nd: x.nd_cod, recebedor, valor: x.valor, descricao: x.descricao,
+        ano: x.ano!, op: nomeOperacao(x.pi_cod, x.acao_cod, x.pi_nome, x.descricao, x.ano), pi: x.pi_cod, nc: x.nc, data: x.data,
+        nd: x.nd_cod, recebedor, valor: x.valor, descricao: x.descricao, via: 'COMAE',
       });
     }
+  }
+  return out;
+}
+
+/** Chave de um documento no CELOG/DIRMAB, para não contar duas vezes a mesma perna. */
+export const chaveDocumento = (nc: string | null, nd: string, recebedor: string, valor: number) =>
+  `${nc ?? ''}|${nd}|${recebedor}|${valor.toFixed(2)}`;
+
+const UGS_DIREF = new Set(['120002', '121002']);
+
+/**
+ * Crédito do CLHV que o EMAER mandou direto ao CELOG/DIRMAB (pedido "…/EMAER-5SC2/…"), sem passar pelo
+ * COMAE, nas operações em que o COMAE atuou naquele ano (`opsDoComae`: "ano|nome canônico"). Ex.: MAFFS
+ * 2026, em que o combustível foi do EMAER ao CELOG. Pega a perna da unidade (não a da DIREF); as pedidas
+ * pelo próprio CELOG/DIRMAB, COMGAP ou COMPREP são remanejamentos e ficam de fora. `jaContados`: chaves
+ * (chaveDocumento) dos itens que já entraram como passagem do COMAE.
+ */
+export function diretosDoEmaer(
+  linhas: LinhaComae[], anos: Set<number>, opsDoComae: Set<string>, jaContados: Set<string> = new Set(),
+): ItemComparativo[] {
+  const out: ItemComparativo[] = [];
+  for (const l of linhas) {
+    const recebedor = RECEBEDORES[l.ug_resp_cod];
+    if (!l.ano || !anos.has(l.ano) || !l.nc || !l.valor || !recebedor) continue;
+    if (!(NDS_COMPARATIVO as readonly string[]).includes(l.nd_cod) || UGS_DIREF.has(l.ug_exec_cod)) continue;
+    if (!origemPedido(l.descricao).startsWith('EMAER')) continue;
+    const op = nomeOperacao(l.pi_cod, l.acao_cod, l.pi_nome, l.descricao, l.ano);
+    if (!opsDoComae.has(`${l.ano}|${nomeCanonico(op)}`)) continue;
+    if (jaContados.has(chaveDocumento(l.nc, l.nd_cod, recebedor, l.valor))) continue;
+    out.push({
+      ano: l.ano, op, pi: l.pi_cod, nc: l.nc, data: l.data, nd: l.nd_cod, recebedor, valor: l.valor,
+      descricao: l.descricao, via: 'EMAER', componente: componenteDe(pistaDaDescricao(l.descricao), l.nd_cod),
+    });
   }
   return out;
 }
@@ -202,17 +255,21 @@ export function aplicarComponentes(
   itens: ItemComparativo[], relatorio: LinhaComae[], piPorNome: Map<string, string> = new Map(),
 ): ItemComparativo[] {
   const chegadas = chegadasDoRelatorio(relatorio, Object.keys(RECEBEDORES),
-    l => nomeCanonico(nomeOperacao(l.pi_cod, l.acao_cod, l.pi_nome, l.descricao)));
-  const cls = classificarPassagens(itens.map((it) => {
+    l => nomeCanonico(nomeOperacao(l.pi_cod, l.acao_cod, l.pi_nome, l.descricao, l.ano)));
+  // O crédito direto do EMAER já é a própria nota de chegada: o componente vem da descrição dela
+  const doComae = itens.filter(it => it.via !== 'EMAER');
+  const cls = classificarPassagens(doComae.map((it) => {
     const chave = nomeCanonico(it.op);
     return {
       ano: it.ano, chave, pi: it.pi || piPorNome.get(chave) || '', ugr: UGR_DO_RECEBEDOR[it.recebedor],
       nd: it.nd, valor: it.valor, descricao: it.descricao,
     };
   }), chegadas);
-  return itens.map((it, i) => ({
-    ...it, componente: cls[i].componente, chegadaNc: cls[i].chegada?.nc ?? null, chegadaNd: cls[i].chegada?.nd ?? null,
-  }));
+  const porItem = new Map(doComae.map((it, i) => [it, cls[i]]));
+  return itens.map((it) => {
+    const c = porItem.get(it);
+    return c ? { ...it, componente: c.componente, chegadaNc: c.chegada?.nc ?? null, chegadaNd: c.chegada?.nd ?? null } : it;
+  });
 }
 
 /**
@@ -242,10 +299,12 @@ export function calcularComparativo(itens: ItemComparativo[], piPorNome: Map<str
     v[campo] = Math.round((v[campo] + it.valor) * 100) / 100;
     const comp = CAMPO_COMPONENTE[it.componente ?? 'sem'];
     v[comp] = Math.round((v[comp] + it.valor) * 100) / 100;
+    const origem = it.via === 'EMAER' ? 'emaer' : 'comae';
+    v[origem] = Math.round((v[origem] + it.valor) * 100) / 100;
 
     linha.ncs.push({
       ano: it.ano, data: it.data, nc: it.nc, nd: it.nd, recebedor: it.recebedor, valor: Math.round(it.valor * 100) / 100,
-      descricao: it.descricao, pedido: origemPedido(it.descricao),
+      descricao: it.descricao, pedido: origemPedido(it.descricao), via: it.via ?? 'COMAE',
       componente: it.componente ?? 'sem', chegadaNc: it.chegadaNc ?? null, chegadaNd: it.chegadaNd ?? null,
     });
     map.set(chave, linha);

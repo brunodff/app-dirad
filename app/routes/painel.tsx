@@ -15,7 +15,8 @@ import type { DadosComae } from '~/lib/painelComae';
 import { GraficosView, type GraficoOpRow } from '~/components/GraficosView';
 import { ComparativoView } from '~/components/ComparativoView';
 import {
-  aplicarComponentes, calcularComparativo, descentralizacoesDoRelatorio, nomeCanonico, nomeOperacao, NDS_COMPARATIVO, RECEBEDORES,
+  aplicarComponentes, calcularComparativo, chaveDocumento, descentralizacoesDoRelatorio, diretosDoEmaer, nomeCanonico, nomeOperacao,
+  NDS_COMPARATIVO, RECEBEDORES,
   type ComparativoDados, type ItemComparativo, type LinhaComae,
 } from '~/lib/creditoComae';
 import { DevView, type UsuarioAnalytics, type SyncLogRow, type NavegacaoRow } from '~/components/DevView';
@@ -1267,7 +1268,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
         && !opsDesativadas.includes(x.op) && Math.abs(x.valor) >= 0.005)
       .map(x => ({
         ano: Number(x.ano), op: x.op, pi: '', nc: x.nc, data: x.data, nd: x.nd,
-        recebedor: RECEBEDORES[x.omCod], valor: x.valor, descricao: x.desc,
+        recebedor: RECEBEDORES[x.omCod], valor: x.valor, descricao: x.desc, via: 'COMAE' as const,
       }));
 
     // Demais anos (ex.: 2025): do relatório CREDITO_COMAE
@@ -1280,18 +1281,29 @@ export async function loader({ request }: LoaderFunctionArgs) {
       const [{ data: outrosAnos }, { data: pisPainel }, { data: chegadas }] = await Promise.all([
         fetchAll<LinhaComae>(() => db.from('credito_comae').select(cols).eq('lote', lote).not('ano', 'in', anosLista).order('id')),
         // só para mostrar o PI das operações que vêm do painel
-        fetchAll<{ pi_cod: string; pi_nome: string; acao_cod: string; descricao: string }>(() => db.from('credito_comae')
-          .select('pi_cod, pi_nome, acao_cod, descricao').eq('lote', lote).eq('ug_resp_cod', '120115').in('ano', [...anosPainel]).order('id')),
+        fetchAll<{ ano: number; pi_cod: string; pi_nome: string; acao_cod: string; descricao: string }>(() => db.from('credito_comae')
+          .select('ano, pi_cod, pi_nome, acao_cod, descricao').eq('lote', lote).eq('ug_resp_cod', '120115').in('ano', [...anosPainel]).order('id')),
         // notas da DIREF ao CELOG/DIRMAB (todos os anos): dizem o componente do CLHV de cada passagem
         fetchAll<LinhaComae>(() => db.from('credito_comae').select(cols).eq('lote', lote)
           .in('ug_resp_cod', Object.keys(RECEBEDORES)).not('nc', 'is', null).order('id')),
       ]);
-      for (const p of [...pisPainel, ...outrosAnos]) {
-        if (p.pi_cod && p.pi_cod !== '-8') piPorNome.set(nomeCanonico(nomeOperacao(p.pi_cod, p.acao_cod, p.pi_nome, p.descricao)), p.pi_cod);
+      // Operações em que o COMAE atuou em cada ano (crédito na UGR do COMAE): só nelas entra o crédito direto do EMAER
+      const opsDoComae = new Set<string>();
+      for (const p of [...pisPainel, ...outrosAnos.filter(l => l.ug_resp_cod === '120115')]) {
+        const chave = nomeCanonico(nomeOperacao(p.pi_cod, p.acao_cod, p.pi_nome, p.descricao, p.ano));
+        if (p.pi_cod && p.pi_cod !== '-8') piPorNome.set(chave, p.pi_cod);
+        if (p.ano) opsDoComae.add(`${p.ano}|${chave}`);
       }
       const anosRelatorio = new Set(outrosAnos.map(l => Number(l.ano)).filter(Boolean));
       itens.push(...descentralizacoesDoRelatorio(outrosAnos.map(l => ({ ...l, valor: Number(l.valor) })), anosRelatorio));
-      comComponente = aplicarComponentes(itens, chegadas.map(l => ({ ...l, valor: Number(l.valor) })), piPorNome);
+      for (const it of itens) opsDoComae.add(`${it.ano}|${nomeCanonico(it.op)}`);
+
+      // Crédito que o EMAER mandou direto ao CELOG/DIRMAB nessas operações (ex.: MAFFS 2026)
+      const chegadasNum = chegadas.map(l => ({ ...l, valor: Number(l.valor) }));
+      const jaContados = new Set(itens.map(it => chaveDocumento(it.nc, it.nd, it.recebedor, it.valor)));
+      itens.push(...diretosDoEmaer(chegadasNum, new Set([...anosPainel, ...anosRelatorio]), opsDoComae, jaContados)
+        .filter(it => !opsDesativadas.includes(it.op)));
+      comComponente = aplicarComponentes(itens, chegadasNum, piPorNome);
     }
     comparativo = calcularComparativo(comComponente, piPorNome);
   }

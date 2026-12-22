@@ -280,3 +280,25 @@ test('virada de ano: com notas de 2027 na base, o painel passa para 2027 sozinho
   assert.equal(p.cabecalho.recebido, 700, 'só o recebido de 2027');
   assert.equal(p.cabecalho.descentralizado, 300);
 });
+
+test('parcela do plano de ação bloqueada na DIREF (UGR COMAE) não conta como recebido', () => {
+  const DIREF = { ug_exec_cod: '120002', ug_exec_nome: 'DIRETORIA DE ECON E FINANCAS DA AERONAUTICA' };
+  const GAPDF = { ug_exec_cod: '120625', ug_exec_nome: 'GRUPAMENTO DE APOIO DO DISTRITO FED' };
+  const op = { operacao: 'IMAGENS ORBITAIS', nd_cod: '339039' };
+  const creditos = [
+    // detalhamento de 1000 na DIREF; 400 seguem bloqueados (o bloqueio não tem NC e não vem na base)
+    cred({ ...COMAE, ...DIREF, ...op, nc: '2026NC000005', valor: 1000, descricao: 'DETALHAMENTO PLANO DE ACAO 2026' }),
+    cred({ ...COMAE, ...DIREF, ...op, nc: '2026NC000183', valor: -600, descricao: 'ATENDER DESPESAS DO COMAE' }),
+    cred({ ...COMAE, ...GAPDF, ...op, nc: '2026NC000183', valor: 600, descricao: 'ATENDER DESPESAS DO COMAE' }),
+  ];
+  const empenhos = [emp({ ...COMAE, ...op, ug_exec_nome: GAPDF.ug_exec_nome, pago: 600 })];
+  const p = paginaComae(prepararDadosComae(creditos, empenhos), F);
+  assert.equal(p.cabecalho.recebido, 600, 'só o que a DIREF liberou');
+  assert.deepEqual(p.controle.linhas.map((l) => [l.rotulo, l.a, l.b || 0, l.e, l.d]), [['IMAGENS ORBITAIS', 600, 0, 600, 0]]);
+
+  // saldo da DIREF no relatório de empenhos é crédito do COMAE de verdade: continua no recebido
+  const comSaldo = paginaComae(prepararDadosComae(creditos,
+    [...empenhos, emp({ ...COMAE, ...op, ug_exec_nome: DIREF.ug_exec_nome, disponivel: 400 })]), F);
+  assert.equal(comSaldo.cabecalho.recebido, 1000);
+  assert.equal(comSaldo.controle.linhas[0].d, 400);
+});

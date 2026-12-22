@@ -394,6 +394,9 @@ export function prepararDadosComae(creditos: CreditoBD[], empenhos: EmpenhoBD[],
   const comaeAgr = new Map<string, MovComae>();
   const pedidosAgr = new Map<string, MovPedido>();
   const sep = '\u0000';
+  /** Perna da DIREF com UGR do COMAE, por operação e ND (o que ela ainda segura do plano de ação). */
+  type PernaDiref = { ano: string; op: string; opEf: string; nd: string; ndNome: string; ugExec: string; valor: number };
+  const naDiref = new Map<string, PernaDiref>();
 
   linhas.forEach((l, i) => {
     const c = cls[i];
@@ -414,6 +417,12 @@ export function prepararDadosComae(creditos: CreditoBD[], empenhos: EmpenhoBD[],
         m.valor += l.valor * p.fracao;
         if (!m.ndNome) m.ndNome = l.ndNome;
         comaeAgr.set(chave, m);
+      }
+      if (l.diretoria) {
+        const chave = [l.ano, l.op, opEf, l.nd, l.ugExecNome].join(sep);
+        const x = naDiref.get(chave) ?? { ano: l.ano, op: l.op, opEf, nd: l.nd, ndNome: l.ndNome, ugExec: l.ugExecNome, valor: 0 };
+        x.valor += l.valor;
+        naDiref.set(chave, x);
       }
     }
     if (c.visaoRecebido || c.ehDescentralizado) {
@@ -451,6 +460,37 @@ export function prepararDadosComae(creditos: CreditoBD[], empenhos: EmpenhoBD[],
     const a = empAgr.get(chave);
     if (!a) { empAgr.set(chave, x); continue; }
     a.disp += x.disp; a.aLiq += x.aLiq; a.liqPagar += x.liqPagar; a.pago += x.pago;
+  }
+
+  // Parcela do plano de ação que a DIREF ainda segura bloqueada com UGR do COMAE (ex.: IMAGENS ORBITAIS,
+  // DIARIA, PASSAGEM - OPERACOES): a NC de detalhamento entra na base, o bloqueio (sem NC) não, e o
+  // A − B − E da operação fica acima do disponível do Tesouro. Essa sobra, até o que a perna da DIREF
+  // ainda tem, não chegou ao COMAE e sai do recebido [A] (na própria linha da DIREF).
+  const anoAtual = [...anos].filter((a) => /^\d{4}$/.test(a)).sort().at(-1);
+  const porOpEf = new Map<string, { abe: number; temEmp: boolean; diref: { x: PernaDiref; v: number }[] }>();
+  const daOp = (opEf: string) => {
+    const o = porOpEf.get(opEf) ?? { abe: 0, temEmp: false, diref: [] };
+    porOpEf.set(opEf, o);
+    return o;
+  };
+  for (const m of comaeAgr.values()) if (m.ano === anoAtual) daOp(m.opEf).abe += m.valor; // A + (S e D já com sinal) = A − B
+  for (const e of empAgr.values()) {
+    if (!e.comae) continue;
+    const o = daOp(e.opEf);
+    o.abe -= e.aLiq + e.liqPagar + e.pago + e.disp; // − E − disponível do Tesouro
+    o.temEmp = true;
+  }
+  for (const x of naDiref.values()) if (x.ano === anoAtual && x.valor > 0) daOp(x.opEf).diref.push({ x, v: x.valor });
+  for (const o of porOpEf.values()) {
+    const naMao = o.diref.reduce((s, d) => s + d.v, 0);
+    const bloqueado = o.temEmp ? Math.min(o.abe, naMao) : 0; // sem empenho, o disponível do painel já é A − B
+    if (bloqueado < 0.005) continue;
+    for (const { x, v } of o.diref) {
+      const chave = [x.ano, x.op, x.opEf, x.nd, x.ugExec, 'A', ''].join(sep);
+      const m: MovComae = comaeAgr.get(chave) ?? { ano: x.ano, op: x.op, opEf: x.opEf, nd: x.nd, ndNome: x.ndNome, ugExec: x.ugExec, valor: 0, k: 'A', om: '' };
+      m.valor -= bloqueado * (v / naMao);
+      comaeAgr.set(chave, m);
+    }
   }
 
   return {
